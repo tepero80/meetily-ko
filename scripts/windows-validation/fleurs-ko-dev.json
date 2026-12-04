@@ -1,0 +1,34 @@
+{
+  "dataset": "Google FLEURS ko_kr development split",
+  "source": "https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/ko_kr",
+  "license": "CC-BY-4.0",
+  "archive": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/ko_kr/audio/dev.tar.gz",
+  "archiveSha256": "496edcb5323e75b4a2830f5b5623684a0baf86d3728101853fd4fe503372157c",
+  "lastWords": "발음이 비교적 쉽다",
+  "samples": [
+    {
+      "id": "1648",
+      "originalFile": "10171268745771502507.wav",
+      "originalSha256": "90f4ab01258b2cc1004c2eb2323d87e9cd22e2ca9997b4b4bd2bea26a1dbb4ce",
+      "pcmFile": "10171268745771502507.pcm16.wav",
+      "pcmSha256": "0773998819f83d07b0142bcd75e2773b1255dbd2ee453bf74a87b5ad7d50883c",
+      "transcript": "가나안에는 큰 숲이 없었기 때문에 나무가 무척 비쌌다."
+    },
+    {
+      "id": "1574",
+      "originalFile": "16236248143209993735.wav",
+      "originalSha256": "8849b8516974895e977d24befee9132ca5e7faafc9cc20f9b5497a38b4497047",
+      "pcmFile": "16236248143209993735.pcm16.wav",
+      "pcmSha256": "cc286e1e8b60de37372281c76b527ea105ee67cfc37e74a0de50d835d7c9c9e7",
+      "transcript": "겨울은 믿을 수 없을 만큼 쌀쌀해지기도 한다. 영하 이하로 내려가는 날은 드물지만, 바람과 습도가 합쳐져서 실제 온도보다 더 춥게 느껴진다."
+    },
+    {
+      "id": "1559",
+      "originalFile": "14013418171055148236.wav",
+      "originalSha256": "29d1723b3e9575299cf9527dce2c0e7ad47374fc99009f19b44114df0409162f",
+      "pcmFile": "14013418171055148236.pcm16.wav",
+      "pcmSha256": "39678aa0b6e6a17ff36836b92461708fd0c3fbfab43a9c7062125ce4a435d625",
+      "transcript": "이탈리아어는 대부분의 단어들이 정확히 쓰여진대로 발음되기 때문에 발음이 비교적 쉽다."
+    }
+  ]
+}
