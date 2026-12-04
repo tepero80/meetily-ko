@@ -114,7 +114,7 @@ async function openOllamaDownload() {
     await invoke('open_external_url', { url: 'https://ollama.com/download' });
   } catch (error) {
     console.error('Failed to open Ollama download page:', error);
-    toast.error('Could not open this link. Please check your default browser and try again.');
+    toast.error('링크를 열지 못했습니다. 기본 브라우저를 확인한 뒤 다시 시도하세요.');
   }
 }
 
@@ -428,7 +428,7 @@ export function ModelSettingsModal({
 
     // Validate URL if provided
     if (trimmedEndpoint && !validateOllamaEndpoint(trimmedEndpoint)) {
-      const errorMsg = 'Invalid Ollama endpoint URL. Must start with http:// or https://';
+      const errorMsg = 'Ollama 주소가 올바르지 않습니다. http:// 또는 https://로 시작해야 합니다.';
       setError(errorMsg);
       if (!silent) {
         toast.error(errorMsg);
@@ -451,15 +451,11 @@ export function ModelSettingsModal({
       // Successfully fetched models, Ollama is installed
       setOllamaNotInstalled(false);
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to load Ollama models';
+      const notInstalled = isOllamaNotInstalledError(String(err));
+      const errorMsg = notInstalled ? 'Ollama가 설치되어 있지 않습니다.'
+        : 'Ollama 모델을 불러오지 못했습니다. 실행 상태와 서버 주소를 확인하세요.';
       setError(errorMsg);
-
-      // Check if error indicates Ollama is not installed
-      if (isOllamaNotInstalledError(errorMsg)) {
-        setOllamaNotInstalled(true);
-      } else {
-        setOllamaNotInstalled(false);
-      }
+      setOllamaNotInstalled(notInstalled);
 
       if (!silent) {
         toast.error(errorMsg);
@@ -505,9 +501,7 @@ export function ModelSettingsModal({
       setOpenRouterModels(data);
     } catch (err) {
       console.error('Error loading OpenRouter models:', err);
-      setOpenRouterError(
-        err instanceof Error ? err.message : 'Failed to load OpenRouter models'
-      );
+      setOpenRouterError('OpenRouter 모델을 불러오지 못했습니다. 네트워크 연결을 확인하세요.');
     } finally {
       setIsLoadingOpenRouter(false);
     }
@@ -529,7 +523,7 @@ export function ModelSettingsModal({
       }
     } catch (err) {
       console.error('Error loading Built-in AI models:', err);
-      toast.error('Failed to load Built-in AI models');
+      toast.error('내장 AI 모델을 불러오지 못했습니다.');
     }
   };
 
@@ -639,7 +633,7 @@ export function ModelSettingsModal({
         console.log('Custom OpenAI config saved successfully');
       } catch (err) {
         console.error('Failed to save custom OpenAI config:', err);
-        toast.error('Failed to save custom OpenAI configuration');
+        toast.error('사용자 지정 OpenAI 설정을 저장하지 못했습니다.');
         return;
       }
     }
@@ -681,21 +675,21 @@ export function ModelSettingsModal({
   // Test custom OpenAI connection
   const testCustomOpenAIConnection = async () => {
     if (!customOpenAIEndpoint.trim() || !customOpenAIModel.trim()) {
-      toast.error('Please enter endpoint URL and model name first');
+      toast.error('서버 주소와 모델 이름을 먼저 입력하세요.');
       return;
     }
 
     setIsTestingConnection(true);
     try {
-      const result = await invoke<{ status: string; message: string }>('api_test_custom_openai_connection', {
+      await invoke('api_test_custom_openai_connection', {
         endpoint: customOpenAIEndpoint.trim(),
         apiKey: customOpenAIApiKey.trim() || null,
         model: customOpenAIModel.trim(),
       });
-      toast.success(result.message || 'Connection successful!');
+      toast.success('연결했습니다.');
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      toast.error(errorMsg);
+      console.error('Failed to test the OpenAI connection:', err);
+      toast.error('서버에 연결하지 못했습니다. 서버 주소와 API 키를 확인하세요.');
     } finally {
       setIsTestingConnection(false);
     }
@@ -714,8 +708,8 @@ export function ModelSettingsModal({
 
     // Prevent duplicate downloads (defense in depth - backend also checks)
     if (isDownloading(recommendedModel)) {
-      toast.info(`${recommendedModel} is already downloading`, {
-        description: `Progress: ${Math.round(getProgress(recommendedModel) || 0)}%`
+      toast.info(`${recommendedModel} 모델을 이미 다운로드하고 있습니다.`, {
+        description: `진행률 ${Math.round(getProgress(recommendedModel) || 0)}%`
       });
       return;
     }
@@ -741,11 +735,11 @@ export function ModelSettingsModal({
 
       // Check if Ollama is not installed and show appropriate error
       if (isOllamaNotInstalledError(errorMsg)) {
-        toast.error('Ollama is not installed', {
-          description: 'Please download and install Ollama before downloading models.',
+        toast.error('Ollama가 설치되어 있지 않습니다.', {
+          description: '모델을 다운로드하려면 Ollama를 먼저 설치하세요.',
           duration: 7000,
           action: {
-            label: 'Download',
+            label: '다운로드',
             onClick: openOllamaDownload
           }
         });
@@ -765,11 +759,10 @@ export function ModelSettingsModal({
         endpoint
       });
 
-      toast.success(`Model ${modelName} deleted`);
+      toast.success(`모델 ${modelName}을 삭제했습니다.`);
       await fetchOllamaModels(true); // Refresh list
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to delete model';
-      toast.error(errorMsg);
+      toast.error('모델을 삭제하지 못했습니다. Ollama가 실행 중인지 확인하세요.');
       console.error('Error deleting model:', err);
     }
   };
@@ -905,7 +898,7 @@ export function ModelSettingsModal({
                     className="flex-1 max-w-[200px] justify-between font-normal"
                   >
                     <span className="truncate">
-                      {modelConfig.model || "Select model..."}
+                      {modelConfig.model || "모델 선택…"}
                     </span>
                     <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                   </Button>
@@ -1107,7 +1100,7 @@ export function ModelSettingsModal({
                     size="icon"
                     onClick={() => setIsApiKeyLocked(!isApiKeyLocked)}
                     className={isLockButtonVibrating ? 'animate-vibrate text-red-500' : ''}
-                    title={isApiKeyLocked ? 'Unlock to edit' : 'Lock to prevent editing'}
+                    title={isApiKeyLocked ? '편집하려면 잠금 해제' : '편집을 막으려면 잠금'}
                   >
                     {isApiKeyLocked ? <Lock /> : <Unlock />}
                   </Button>
@@ -1260,8 +1253,8 @@ export function ModelSettingsModal({
                     <Alert className="mb-4">
                       <AlertDescription>
                         {ollamaEndpointChanged
-                          ? 'Endpoint changed. Click "Fetch Models" to load models from the new endpoint.'
-                          : 'No models found. Download a recommended model or click "Fetch Models" to load available Ollama models.'}
+                          ? '서버 주소가 바뀌었습니다. 모델 불러오기를 눌러 새 서버에서 모델을 불러오세요.'
+                          : '모델을 찾지 못했습니다. 추천 모델을 다운로드하거나 모델 불러오기를 눌러 사용 가능한 Ollama 모델을 확인하세요.'}
                       </AlertDescription>
                     </Alert>
                     {!ollamaEndpointChanged && (
@@ -1411,7 +1404,7 @@ export function ModelSettingsModal({
           onClick={handleSave}
           disabled={isDoneDisabled}
         >
-          Save
+          저장
         </Button>
       </div>
     </div>

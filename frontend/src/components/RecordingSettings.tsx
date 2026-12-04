@@ -45,7 +45,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         setPreferences(prefs);
       } catch (error) {
         console.error('Failed to load recording preferences:', error);
-        toast.error('녹음 설정을 불러오지 못했습니다', { description: String(error) });
+        toast.error('녹음 설정을 불러오지 못했습니다', { description: '저장 경로와 접근 권한을 확인하세요.' });
         // If loading fails, get default folder path
         try {
           const defaultPath = await invoke<string>('get_default_recordings_folder_path');
@@ -156,7 +156,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     } catch (error) {
       console.error('Failed to save recording preferences:', error);
       toast.error("장치 설정을 저장하지 못했습니다", {
-        description: error instanceof Error ? error.message : String(error)
+        description: '장치 연결과 접근 권한을 확인한 뒤 다시 시도하세요.'
       });
     } finally {
       setSaving(false);
@@ -202,7 +202,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
           <div className="p-4 border rounded-lg bg-gray-50">
             <div className="font-medium mb-2">저장 위치</div>
             <div className="text-sm text-gray-600 mb-3 break-all">
-              {preferences.save_folder || 'Default folder'}
+              {preferences.save_folder || '기본 폴더'}
             </div>
             <button
               onClick={handleOpenFolder}

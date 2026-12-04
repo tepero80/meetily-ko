@@ -143,7 +143,8 @@ describe('summary state restored when returning to a meeting', () => {
     getSummary = async () => { throw new Error('Database unavailable'); };
     await tick();
     expect(state.summaryStatus).toBe('error');
-    expect(state.summaryError).toContain('Database unavailable');
+    expect(state.summaryError).toContain('이전 회의록을 불러오지 못했습니다. 이 회의를 다시 여세요.');
+    expect(state.summaryError).not.toContain('Database unavailable');
     expect(text()).toContain('Previous summary');
     expect(timers.size).toBe(0);
   });
@@ -211,14 +212,15 @@ describe('summary state restored when returning to a meeting', () => {
   test('shows a failure that happened while the meeting was closed', async () => {
     await show(response({ status: 'failed', error: 'Model unavailable' }));
     expect(text()).toContain('error');
-    expect(text()).toContain('Model unavailable');
+    expect(text()).toContain('회의록 작성에 실패했습니다. 다시 시도하세요.');
+    expect(text()).not.toContain('Model unavailable');
     expect(timers.size).toBe(0);
   });
 
   test('keeps restored notes and exposes a regeneration failure that happened while away', async () => {
-    await show(response({ status: 'failed', error: 'Model unavailable', data: { markdown: 'Previous summary' } }));
+    await show(response({ status: 'failed', error: 'Codex가 회의록을 작성하지 못했습니다. codex login status로 로그인 상태를 확인해 주세요.', data: { markdown: 'Previous summary' } }));
     expect(state.summaryStatus).toBe('error');
-    expect(text()).toContain('Model unavailable');
+    expect(text()).toContain('codex login status로 로그인 상태를 확인해 주세요.');
     expect(text()).toContain('Previous summary');
     expect(notify).not.toHaveBeenCalled();
   });

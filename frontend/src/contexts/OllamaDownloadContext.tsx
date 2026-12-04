@@ -78,8 +78,8 @@ export function OllamaDownloadProvider({ children }: { children: React.ReactNode
             const { modelName } = event.payload;
             console.log(`✅ [OllamaDownloadContext] Download complete for ${modelName}`);
 
-            toast.success(`Model ${modelName} downloaded!`, {
-              description: 'Model is now ready to use',
+            toast.success(`모델 ${modelName} 다운로드를 완료했습니다.`, {
+              description: '이제 모델을 사용할 수 있습니다.',
               duration: 4000
             });
 
@@ -106,8 +106,8 @@ export function OllamaDownloadProvider({ children }: { children: React.ReactNode
             const { modelName, error } = event.payload;
             console.error(`❌ [OllamaDownloadContext] Download error for ${modelName}:`, error);
 
-            toast.error(`Download failed: ${modelName}`, {
-              description: error,
+            toast.error(`모델 ${modelName}을 다운로드하지 못했습니다.`, {
+              description: 'Ollama의 실행 상태와 저장 공간을 확인하세요.',
               duration: 6000
             });
 

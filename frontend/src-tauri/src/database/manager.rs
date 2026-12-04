@@ -134,6 +134,7 @@ impl DatabaseManager {
         app_handle: &tauri::AppHandle,
         legacy_db_path: &str,
         recordings_root: Option<&str>,
+        allow_missing_recordings: bool,
     ) -> Result<Self> {
         let app_data_dir = app_handle
             .path()
@@ -151,7 +152,10 @@ impl DatabaseManager {
         let source = Path::new(legacy_db_path);
         if source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("sqlite")) {
             super::profile_import::import_community_profile(
-                source, recordings_root.map(Path::new), &app_data_dir,
+                source,
+                recordings_root.map(Path::new),
+                &app_data_dir,
+                allow_missing_recordings,
             ).await?;
             return Self::new_from_app_handle(app_handle).await;
         }

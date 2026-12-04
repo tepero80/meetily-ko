@@ -49,7 +49,7 @@ export function TranscriptButtonGroup({
             onCopyTranscript();
           }}
           disabled={transcriptCount === 0}
-          title={transcriptCount === 0 ? 'No transcript available' : '전사문 복사'}
+          title={transcriptCount === 0 ? '전사문이 없습니다.' : '전사문 복사'}
         >
           <Copy />
           <span className="hidden @[22rem]:inline">복사</span>

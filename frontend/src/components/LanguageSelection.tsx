@@ -157,12 +157,12 @@ export function LanguageSelection({
       // Show success toast
       const languageName = koreanLanguageName(languageCode, selectedLang?.name || languageCode);
       toast.success("언어 설정을 저장했습니다", {
-        description: `Transcription language set to ${languageName}`
+        description: `전사 언어를 ${languageName}(으)로 설정했습니다.`
       });
     } catch (error) {
       console.error('Failed to save language preference:', error);
       toast.error("언어 설정을 저장하지 못했습니다", {
-        description: error instanceof Error ? error.message : String(error)
+        description: '저장 공간과 접근 권한을 확인한 뒤 다시 시도하세요.'
       });
     } finally {
       setSaving(false);

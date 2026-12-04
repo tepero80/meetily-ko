@@ -156,6 +156,7 @@ pub async fn import_and_initialize_database(
     app: AppHandle,
     legacy_db_path: String,
     recordings_root: Option<String>,
+    allow_missing_recordings: Option<bool>,
 ) -> Result<(), String> {
     let _guard = DATABASE_INIT.lock().await;
     if app.try_state::<AppState>().is_some() {
@@ -167,7 +168,12 @@ pub async fn import_and_initialize_database(
     );
 
     // Import and get initialized manager
-    let db_manager = DatabaseManager::import_legacy_database(&app, &legacy_db_path, recordings_root.as_deref())
+    let db_manager = DatabaseManager::import_legacy_database(
+        &app,
+        &legacy_db_path,
+        recordings_root.as_deref(),
+        allow_missing_recordings.unwrap_or(false),
+    )
         .await
         .map_err(|e| {
             error!("Failed to import legacy database: {}", e);
@@ -183,8 +189,9 @@ pub async fn import_and_initialize_database(
     info!("Legacy database imported and initialized successfully");
 
     // Emit event to notify frontend that database is ready
-    app.emit("database-initialized", ())
-        .map_err(|e| format!("Failed to emit database-initialized event: {}", e))?;
+    if let Err(error) = app.emit("database-initialized", ()) {
+        error!("Failed to emit database-initialized event: {}", error);
+    }
 
     Ok(())
 }

@@ -133,7 +133,7 @@ export default function RootLayout({
 
     if (!betaFeatures.importAndRetranscribe) {
       toast.error('베타 기능이 꺼져 있습니다', {
-        description: 'Enable "Import Audio & Retranscribe" in Settings > Beta to use this feature.'
+        description: '설정의 베타 탭에서 오디오 가져오기와 다시 전사를 켜세요.'
       });
       return;
     }
@@ -150,7 +150,7 @@ export default function RootLayout({
       setShowImportDialog(true);
     } else if (paths.length > 0) {
       toast.error('오디오 파일을 놓아 주세요', {
-        description: `Supported formats: ${getAudioFormatsDisplayList()}`
+        description: `지원 형식: ${getAudioFormatsDisplayList()}`
       });
     }
   }, []);

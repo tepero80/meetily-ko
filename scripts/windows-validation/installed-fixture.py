@@ -14,6 +14,7 @@ MEETINGS = [
     ("meeting-legacy-empty", "이전 회의 요약 없음", DATE),
     ("meeting-legacy-ko", "이전 회의 검증", DATE),
     ("meeting-legacy-long", "긴 전사 검증", DATE),
+    ("meeting-legacy-no-audio", "녹음 없는 이전 회의", DATE),
 ]
 
 
@@ -49,22 +50,31 @@ def write_fixture(root, legacy_database, aac):
         ("meeting-legacy-long", f"long-{n:03d}", text, DATE, "화자 2", n * 2, n * 2 + 2, 2)
         for n, text in enumerate(long_lines)
     )
-    notes = [("meeting-legacy-ko", "기존 메모", None)]
-    summaries = [("meeting-legacy-ko", "completed", SUMMARY)]
+    transcripts.append(("meeting-legacy-no-audio", "no-audio-t1", "녹음 없이 보존된 전사 문장", DATE, "화자 1", 0, 2, 2))
+    notes = [("meeting-legacy-ko", "기존 메모", None), ("meeting-legacy-no-audio", "녹음 없이 보존된 메모", None)]
+    summaries = [
+        ("meeting-legacy-ko", "completed", SUMMARY),
+        ("meeting-legacy-no-audio", "completed",
+         json.dumps({"markdown": "녹음 없이 보존된 이전 회의록"}, ensure_ascii=False)),
+    ]
+    folders = {
+        "meeting-legacy-ko": str(folder),
+        "meeting-legacy-no-audio": str(baseline_recordings / "team" / "missing-recording"),
+    }
     with closing(sqlite3.connect(database)) as db:
         db.executemany(
             "INSERT INTO meetings (id,title,created_at,updated_at,folder_path) VALUES (?,?,?,?,?)",
-            [(id, title, created, DATE, str(folder) if id == "meeting-legacy-ko" else None)
+            [(id, title, created, DATE, folders.get(id))
              for id, title, created in MEETINGS],
         )
         db.executemany(
             "INSERT INTO transcripts (meeting_id,id,transcript,timestamp,speaker,audio_start_time,audio_end_time,duration)"
             " VALUES (?,?,?,?,?,?,?,?)", transcripts,
         )
-        db.execute("INSERT INTO meeting_notes VALUES (?,?,?,?,?)", (*notes[0], DATE, DATE))
-        db.execute(
+        db.executemany("INSERT INTO meeting_notes VALUES (?,?,?,?,?)", [(*note, DATE, DATE) for note in notes])
+        db.executemany(
             "INSERT INTO summary_processes (meeting_id,status,result,created_at,updated_at) VALUES (?,?,?,?,?)",
-            (*summaries[0], DATE, DATE),
+            [(*row, DATE, DATE) for row in summaries],
         )
         db.execute(
             "INSERT INTO transcript_chunks (meeting_id,transcript_text,model,model_name,created_at) VALUES (?,?,?,?,?)",

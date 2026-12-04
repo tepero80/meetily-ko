@@ -71,9 +71,9 @@ export function ParakeetModelManager({
         setInitialized(true);
       } catch (err) {
         console.error('Failed to initialize Parakeet:', err);
-        setError(err instanceof Error ? err.message : '모델을 불러오지 못했습니다');
+        setError('모델을 불러오지 못했습니다. 다시 시도하세요.');
         toast.error('전사 모델을 불러오지 못했습니다', {
-          description: err instanceof Error ? err.message : '알 수 없는 오류',
+          description: '모델 설정을 확인한 뒤 다시 시도하세요.',
           duration: 5000
         });
       } finally {
@@ -113,7 +113,7 @@ export function ParakeetModelManager({
                     : model
                 )
               );
-              toast.info(`${getModelDisplayName(modelName)} download cancelled`, {
+              toast.info(`모델 ${getModelDisplayName(modelName)} 다운로드를 취소했습니다.`, {
                 duration: 3000
               });
               return;
@@ -169,7 +169,7 @@ export function ParakeetModelManager({
             // Clean up throttle data
             progressThrottleRef.current.delete(modelName);
 
-            toast.success(`${displayInfo?.icon || '✓'} ${displayName} ready!`, {
+            toast.success(`${displayInfo?.icon || '✓'} 모델 ${displayName}을 사용할 수 있습니다.`, {
               description: '모델을 사용할 수 있습니다',
               duration: 4000
             });
@@ -209,8 +209,8 @@ export function ParakeetModelManager({
             // Clean up throttle data
             progressThrottleRef.current.delete(modelName);
 
-            toast.error(`Failed to download ${displayName}`, {
-              description: error,
+            toast.error(`모델 ${displayName}을 다운로드하지 못했습니다.`, {
+              description: '인터넷 연결과 저장 공간을 확인한 뒤 다시 다운로드하세요.',
               duration: 6000,
               action: {
                 label: '다시 시도',
@@ -231,12 +231,8 @@ export function ParakeetModelManager({
       if (disposed || failedRegistration) {
         unlisteners.forEach(unlisten => unlisten());
         if (!disposed && failedRegistration) {
-          const message = failedRegistration.reason instanceof Error
-            ? failedRegistration.reason.message
-            : typeof failedRegistration.reason === 'string'
-              ? failedRegistration.reason
-              : 'Failed to listen for Parakeet model updates';
-          setError(message);
+          console.error('Failed to listen for Parakeet model updates:', failedRegistration.reason);
+          setError('Parakeet 모델 상태를 확인하지 못했습니다. 모델 설정을 다시 여세요.');
           setLoading(false);
         }
         return;
@@ -275,7 +271,7 @@ export function ParakeetModelManager({
     try {
       const outcome = await ParakeetAPI.cancelDownload(modelName);
       if (outcome === 'pending') {
-        toast.info(`Cancelling ${displayName}...`, {
+        toast.info(`모델 ${displayName} 다운로드를 취소하는 중…`, {
           description: '다운로드를 종료하는 중입니다. 종료한 뒤 다시 시도할 수 있습니다.',
           duration: 4000
         });
@@ -284,7 +280,7 @@ export function ParakeetModelManager({
       clearCancellingModel(modelName);
       console.error('Failed to cancel download:', err);
       toast.error('다운로드를 취소하지 못했습니다', {
-        description: err instanceof Error ? err.message : '알 수 없는 오류',
+        description: '잠시 후 다시 시도하세요.',
         duration: 4000
       });
     }
@@ -308,7 +304,7 @@ export function ParakeetModelManager({
         )
       );
 
-      toast.info(`Downloading ${displayName}...`, {
+      toast.info(`모델 ${displayName}을 다운로드하는 중…`, {
         description: '몇 분 정도 걸릴 수 있습니다.',
         duration: 5000  // Auto-dismiss after 5 seconds
       });
@@ -342,7 +338,7 @@ export function ParakeetModelManager({
 
     const displayInfo = getModelDisplayInfo(modelName);
     const displayName = displayInfo?.friendlyName || modelName;
-    toast.success(`Switched to ${displayName}`, {
+    toast.success(`전사 모델을 ${displayName}(으)로 바꿨습니다.`, {
       duration: 3000
     });
   };
@@ -358,7 +354,7 @@ export function ParakeetModelManager({
       const modelList = await ParakeetAPI.getAvailableModels();
       setModels(modelList);
 
-      toast.success(`${displayName} deleted`, {
+      toast.success(`모델 ${displayName}을 삭제했습니다.`, {
         description: '모델을 삭제해 저장 공간을 확보했습니다',
         duration: 3000
       });
@@ -369,8 +365,8 @@ export function ParakeetModelManager({
       }
     } catch (err) {
       console.error('Failed to delete model:', err);
-      toast.error(`Failed to delete ${displayName}`, {
-        description: err instanceof Error ? err.message : '삭제하지 못했습니다',
+      toast.error(`모델 ${displayName}을 삭제하지 못했습니다.`, {
+        description: '저장 공간 접근 권한을 확인하세요.',
         duration: 4000
       });
     }

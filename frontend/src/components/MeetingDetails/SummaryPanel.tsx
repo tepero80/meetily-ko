@@ -125,8 +125,8 @@ export function SummaryPanel({
         }
       } catch (err) {
         console.error('Failed to load summary language:', err);
-        toast.warning('Could not load saved summary language', {
-          description: 'Using Auto until meeting metadata can be read.',
+        toast.warning('저장된 회의록 언어를 불러오지 못했습니다.', {
+          description: '회의 정보를 읽을 때까지 회의록 언어를 자동으로 선택합니다.',
         });
         if (!cancelled && languageLoadVersionRef.current === loadVersion) setSummaryLang(null);
       }
@@ -158,8 +158,8 @@ export function SummaryPanel({
             setSummaryLang(saved.language);
             setSummaryLangStorage(saved.storage);
             if (saved.storage === 'local_fallback') {
-              toast.info('Summary language saved on this device', {
-                description: 'This meeting has no recording folder, so the preference cannot be written to meeting metadata.',
+              toast.info('회의록 언어를 이 장치에 저장했습니다.', {
+                description: '녹음 폴더가 없어 이 회의의 파일에는 언어 설정을 저장할 수 없습니다.',
               });
             }
             if (request.language) {
@@ -176,7 +176,7 @@ export function SummaryPanel({
             activeMeetingIdRef.current === request.meetingId
           ) {
             console.error('Failed to persist summary language:', err);
-            toast.error('Failed to save summary language');
+            toast.error('회의록 언어를 저장하지 못했습니다.');
             setSummaryLang(request.rollback.language);
             setSummaryLangStorage(request.rollback.storage);
             return;
@@ -220,7 +220,7 @@ export function SummaryPanel({
         <Button
           variant="outline"
           size="sm"
-          title={`Summary language: ${effectiveLangLabel}${isLocalFallbackLanguage ? ' (saved on this device)' : ''}`}
+          title={`회의록 언어: ${effectiveLangLabel}${isLocalFallbackLanguage ? ' (이 장치에 저장)' : ''}`}
           aria-label="회의록 언어 선택"
         >
           <Languages size={18} />

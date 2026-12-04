@@ -87,7 +87,7 @@ export function TranscriptRecovery({
       onClose();
     } catch (error) {
       console.error('Recovery failed:', error);
-      alert('Failed to recover meeting. Please try again.');
+      alert('회의를 복구하지 못했습니다. 다시 시도하세요.');
     } finally {
       setIsRecovering(false);
     }

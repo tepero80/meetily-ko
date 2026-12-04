@@ -69,7 +69,7 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
       }, 1000);
     } catch (error) {
       console.error('Error importing database:', error);
-      toast.error(`Import failed: ${error}`);
+      toast.error('데이터베이스를 가져오지 못했습니다. 파일과 접근 권한을 확인하세요.');
       setIsImporting(false);
     }
   };

@@ -82,7 +82,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
         console.log('Tauri is initialized and ready, is_recording result:', result);
       } catch (error) {
         console.error('Tauri initialization error:', error);
-        alert('Failed to initialize recording. Please check the console for details.');
+        alert('녹음을 준비하지 못했습니다. 녹음 장치를 확인한 뒤 다시 시도하세요.');
       }
     };
     checkTauri();
@@ -225,7 +225,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       console.log('Recording paused successfully');
     } catch (error) {
       console.error('Failed to pause recording:', error);
-      alert('Failed to pause recording. Please check the console for details.');
+      alert('녹음을 일시 정지하지 못했습니다. 다시 시도하세요.');
     } finally {
       setIsPausing(false);
     }
@@ -243,7 +243,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       console.log('Recording resumed successfully');
     } catch (error) {
       console.error('Failed to resume recording:', error);
-      alert('Failed to resume recording. Please check the console for details.');
+      alert('녹음을 다시 시작하지 못했습니다. 다시 시도하세요.');
     } finally {
       setIsResuming(false);
     }
@@ -279,7 +279,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
           console.log('Calling onRecordingStop(false) due to transcript error');
           onRecordingStop(false);
           if (onTranscriptionError) {
-            onTranscriptionError(errorMessage);
+            onTranscriptionError('실시간 전사에 실패했습니다. 전사 모델과 녹음 설정을 확인하세요.');
           }
         });
 
@@ -394,6 +394,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <button
+                          aria-label="녹음 시작"
                           onClick={() => {
                             Analytics.trackButtonClick('start_recording', 'recording_controls');
                             handleStartRecording();
@@ -437,13 +438,13 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                             {isPaused ? <Play size={16} /> : <Pause size={16} />}
                             {(isPausing || isResuming) && (
                               <div className="absolute -top-8 text-gray-600 font-medium text-xs">
-                                {isPausing ? 'Pausing...' : 'Resuming...'}
+                                {isPausing ? '일시 정지하는 중…' : '녹음 재개 중…'}
                               </div>
                             )}
                           </button>
                         </TooltipTrigger>
                         <TooltipContent>
-                          <p>{isPaused ? 'Resume recording' : 'Pause recording'}</p>
+                          <p>{isPaused ? '녹음 재개' : '녹음 일시 정지'}</p>
                         </TooltipContent>
                       </Tooltip>
 
@@ -454,6 +455,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                               Analytics.trackButtonClick('stop_recording', 'recording_controls');
                               handleStopRecording();
                             }}
+                            aria-label="녹음 종료"
                             disabled={isStopping || isPausing || isResuming || isStartingRecording}
                             className={`w-10 h-10 flex items-center justify-center ${isStopping || isPausing || isResuming || isStartingRecording ? 'bg-gray-400' : 'bg-red-500 hover:bg-red-600'
                               } rounded-full text-white transition-colors relative`}

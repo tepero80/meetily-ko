@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { requiredWindowsEvidence, requiredWindowsScreens } from './windows-validation/evidence-contract.mjs';
+import { runtimeKoreanViolations, untranslatedActions } from './windows-validation/runtime-korean.mjs';
 import { evaluateCandidate } from './upstream-gate.mjs';
 import { prepareCandidate, promoteCandidate } from './upstream-candidate.mjs';
 import { promotionErrors, pushVerifiedHead, requiredStatus } from './upstream-github.mjs';
@@ -90,29 +91,61 @@ test('blocks missing proof, moved main, changed head, and mismatched installatio
   assert.equal(evaluateCandidate(candidate, { ...proof, installerSha256: '3'.repeat(64) }).length, 4);
 });
 
-test('a report cannot pass when a required screen, legacy profile, offline run or recording case is missing', () => {
-  assert.equal(requiredWindowsEvidence('windows-install-korean-ui', {
-    installed: true, screens: requiredWindowsScreens,
-  }), true);
+test('installed Korean proof must include the added native and application screen families', () => {
+  const report = { installed: true, screens: requiredWindowsScreens, screenFailures: {}, runtimeViolations: [] };
+  assert.equal(requiredWindowsEvidence('windows-install-korean-ui', report), true);
+  for (const screen of [
+    'installer-korean', 'permissions-korean', 'recording-korean', 'recording-saved-korean',
+    'search-korean', 'export-korean', 'tray-korean',
+  ]) {
+    assert.ok(requiredWindowsScreens.includes(screen), 'Screen is required: ' + screen);
+  }
   for (const screen of requiredWindowsScreens) {
     assert.equal(requiredWindowsEvidence('windows-install-korean-ui', {
-      installed: true, screens: requiredWindowsScreens.filter(name => name !== screen),
+      ...report, screens: requiredWindowsScreens.filter(name => name !== screen),
     }), false);
   }
-  assert.equal(requiredWindowsEvidence('existing-meeting-data', {
-    originalUnchanged: true, resumed: true,
+  assert.equal(requiredWindowsEvidence('windows-install-korean-ui', {
+    ...report, screenFailures: { 'tray-korean': 'Missing app menu' },
   }), false);
-  assert.equal(requiredWindowsEvidence('offline-korean-whisper', {
-    passed: true, networkBlocked: false,
+  assert.equal(requiredWindowsEvidence('windows-install-korean-ui', {
+    ...report, runtimeViolations: undefined,
   }), false);
+  assert.equal(requiredWindowsEvidence('windows-install-korean-ui', {
+    ...report, runtimeViolations: runtimeKoreanViolations(['회의록을 작성하지 못했습니다. Failed to read the file.']),
+  }), false);
+  assert.deepEqual(untranslatedActions(['양식', 'Template', 'Codex CLI', 'Stop recording']), ['Template', 'Stop recording']);
+  assert.deepEqual(runtimeKoreanViolations([
+    '회의록을 작성하지 못했습니다. Failed to read the file.',
+    'Permission denied',
+    'Codex 로그인을 확인하세요.',
+    '회의록을 만들지 못했습니다. codex login status로 확인하세요.',
+    'Meetily KO 열기',
+  ]), ['회의록을 작성하지 못했습니다. Failed to read the file.', 'Permission denied']);
+});
+
+test('requires legacy text without media and an actual Stop to persist and open a recording', () => {
+  for (const [name, metrics] of [
+    ['existing-meeting-data', {
+      release: 'v0.5.0', originalUnchanged: true, resumed: true, relocatedAac: true,
+    }],
+    ['offline-korean-whisper', { passed: true, networkBlocked: false }],
+  ]) {
+    assert.equal(requiredWindowsEvidence(name, metrics), false);
+  }
   const summary = {
     before: 0, afterDoubleClick: 1, afterRelaunch: 1, afterFailure: 2, afterRetry: 3,
     recoveryCommitted: true, wholeInputVerified: true, previousSummaryPreserved: true,
+    recordingFinalizationVerified: true,
   };
   assert.equal(requiredWindowsEvidence('manual-codex-summary', summary), false);
-  assert.equal(requiredWindowsEvidence('manual-codex-summary', {
-    ...summary, recordingFinalizationVerified: true,
-  }), true);
+  const recordingFinalization = { openedFromStop: true, lastPhrasePersisted: true, beforeStop: 0, beforeCommit: 0, afterOpen: 0 };
+  assert.equal(requiredWindowsEvidence('manual-codex-summary', { ...summary, recordingFinalization }), true);
+  for (const [field, value] of Object.entries(recordingFinalization)) {
+    assert.equal(requiredWindowsEvidence('manual-codex-summary', {
+      ...summary, recordingFinalization: { ...recordingFinalization, [field]: !value },
+    }), false);
+  }
 });
 
 for (const required of proof.checks) {

@@ -3,7 +3,7 @@ use sqlx::{Connection, Executor, SqliteConnection};
 use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::audio::constants::AUDIO_EXTENSIONS;
 
@@ -31,27 +31,42 @@ fn approved_folder(
     path: &Path,
     profile: &Path,
     recordings: Option<&Path>,
-) -> sqlx::Result<PathBuf> {
+) -> sqlx::Result<Option<PathBuf>> {
+    if path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(user_error(
+            "상위 폴더를 참조하는 이전 녹음 경로는 가져올 수 없습니다.",
+        ));
+    }
+    let profile_relative =
+        !path.has_root() && !matches!(path.components().next(), Some(Component::Prefix(_)));
     let original = if path.is_absolute() {
-        path.to_owned()
+        match canonical_directory(path) {
+            Err(sqlx::Error::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied => None,
+            result => result?,
+        }
+    } else if profile_relative {
+        canonical_directory(&profile.join(path))?
     } else {
-        profile.join(path)
+        None
     };
 
-    if let Some(folder) = canonical_directory(&original)? {
+    if let Some(folder) = original {
         if folder.starts_with(profile) || recordings.is_some_and(|root| folder.starts_with(root)) {
-            return Ok(folder);
+            return Ok(Some(folder));
+        }
+        if profile_relative {
+            return Err(user_error(
+                "프로필 밖으로 연결된 녹음 폴더는 가져올 수 없습니다.",
+            ));
         }
     }
-    if let Some(root) = recordings {
-        if let Some(folder) = relocated_folder(path, root)? {
-            return Ok(folder);
-        }
+    match recordings {
+        Some(root) => relocated_folder(path, root),
+        None => Ok(None),
     }
-
-    Err(user_error(
-        "이전 녹음 폴더를 찾을 수 없습니다. 회의별 하위 폴더를 포함한 녹음 복사본을 선택하세요.",
-    ))
 }
 
 fn canonical_directory(path: &Path) -> sqlx::Result<Option<PathBuf>> {
@@ -63,15 +78,16 @@ fn canonical_directory(path: &Path) -> sqlx::Result<Option<PathBuf>> {
 }
 
 fn relocated_folder(path: &Path, root: &Path) -> sqlx::Result<Option<PathBuf>> {
-    use std::path::Component;
-
     // Keep the longest matching suffix of the old directory path. The prefix
     // may belong to a different drive or Windows user's profile.
     let tail = path
         .components()
         .skip_while(|component| matches!(component, Component::Prefix(_) | Component::RootDir))
         .collect::<PathBuf>();
-    if !tail.components().all(|component| matches!(component, Component::Normal(_))) {
+    if !tail
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+    {
         return Ok(None);
     }
     let prefixes: Vec<_> = tail.ancestors().skip(1).collect();
@@ -81,6 +97,9 @@ fn relocated_folder(path: &Path, root: &Path) -> sqlx::Result<Option<PathBuf>> {
             if folder.starts_with(root) {
                 return Ok(Some(folder));
             }
+            return Err(user_error(
+                "선택한 복사본 밖으로 연결된 녹음 폴더는 가져올 수 없습니다.",
+            ));
         }
     }
     Ok(None)
@@ -119,6 +138,7 @@ pub(super) async fn import_community_profile(
     source: &Path,
     recordings: Option<&Path>,
     app_data: &Path,
+    allow_missing_recordings: bool,
 ) -> sqlx::Result<()> {
     let source = source.canonicalize()?;
     let profile = source
@@ -143,7 +163,9 @@ pub(super) async fn import_community_profile(
         .foreign_keys(true);
     let mut connection = SqliteConnection::connect_with(&options).await?;
     // SQLx's generic Acquire future does not satisfy Tauri's Send bound here.
-    sqlx::migrate!("./migrations").run_direct(&mut connection).await?;
+    sqlx::migrate!("./migrations")
+        .run_direct(&mut connection)
+        .await?;
     sqlx::query("ATTACH DATABASE ? AS source")
         .bind(snapshot.to_string_lossy().as_ref())
         .execute(&mut connection)
@@ -197,21 +219,34 @@ pub(super) async fn import_community_profile(
     ).fetch_all(&mut *transaction).await?;
     let mut matched_folders = HashMap::new();
     for (index, (meeting_id, path)) in folders.into_iter().enumerate() {
-        let source_folder = approved_folder(Path::new(&path), profile, recordings.as_deref())?;
-        if let Some(previous) = matched_folders.insert(source_folder.clone(), path.clone()) {
-            if previous != path {
+        if let Some(source_folder) =
+            approved_folder(Path::new(&path), profile, recordings.as_deref())?
+        {
+            if matched_folders
+                .get(&source_folder)
+                .is_some_and(|previous| previous != &path)
+            {
                 return Err(user_error(
                     "서로 다른 이전 녹음 경로가 같은 복사본을 가리킵니다. 회의별 원래 폴더 구조를 유지한 복사본을 선택하세요.",
                 ));
             }
+            let target = media.path().join(index.to_string());
+            if copy_audio(&source_folder, &target).await? {
+                matched_folders.insert(source_folder, path);
+                sqlx::query("UPDATE meetings SET folder_path = ? WHERE id = ?")
+                    .bind(target.to_string_lossy().as_ref())
+                    .bind(meeting_id)
+                    .execute(&mut *transaction)
+                    .await?;
+                continue;
+            }
         }
-        let target = media.path().join(index.to_string());
-        if copy_audio(&source_folder, &target).await? {
-            sqlx::query("UPDATE meetings SET folder_path = ? WHERE id = ?")
-                .bind(target.to_string_lossy().as_ref())
-                .bind(meeting_id)
-                .execute(&mut *transaction)
-                .await?;
+        if !allow_missing_recordings {
+            transaction.rollback().await?;
+            connection.close().await?;
+            return Err(user_error(
+                "일부 회의의 녹음을 찾을 수 없습니다. 녹음 복사본을 선택하거나, 녹음 없이 가져오는 옵션을 켠 뒤 다시 시도하세요.",
+            ));
         }
     }
     transaction.commit().await?;
@@ -219,7 +254,9 @@ pub(super) async fn import_community_profile(
 
     db.persist_noclobber(app_data.join("meeting_minutes.sqlite"))
         .map_err(|err| err.error)?;
-    let _ = media.keep();
+    if !matched_folders.is_empty() {
+        let _ = media.keep();
+    }
     Ok(())
 }
 
@@ -236,8 +273,13 @@ mod tests {
         fs::write(source.join("recording.AAC"), b"recording bytes").unwrap();
         fs::write(source.join("private.txt"), b"not a recording").unwrap();
 
-        assert!(copy_audio(&source.canonicalize().unwrap(), &target).await.unwrap());
-        assert_eq!(fs::read(target.join("recording.AAC")).unwrap(), b"recording bytes");
+        assert!(copy_audio(&source.canonicalize().unwrap(), &target)
+            .await
+            .unwrap());
+        assert_eq!(
+            fs::read(target.join("recording.AAC")).unwrap(),
+            b"recording bytes"
+        );
         assert!(!target.join("private.txt").exists());
     }
 
@@ -253,8 +295,13 @@ mod tests {
         let original = temp.path().join("old").join("team").join("meeting-123");
         assert!(!original.exists());
         assert_eq!(
-            approved_folder(&original, &profile.canonicalize().unwrap(), Some(&copy.canonicalize().unwrap())).unwrap(),
-            recording.canonicalize().unwrap()
+            approved_folder(
+                &original,
+                &profile.canonicalize().unwrap(),
+                Some(&copy.canonicalize().unwrap())
+            )
+            .unwrap(),
+            Some(recording.canonicalize().unwrap())
         );
     }
 
@@ -273,12 +320,12 @@ mod tests {
                 Some(&copy.canonicalize().unwrap()),
             )
             .unwrap(),
-            original.canonicalize().unwrap(),
+            Some(original.canonicalize().unwrap()),
         );
     }
 
     #[test]
-    fn rejects_unrelated_absolute_recordings() {
+    fn treats_unapproved_absolute_recordings_as_unavailable() {
         let temp = tempfile::tempdir().unwrap();
         let original = temp.path().join("unrelated").join("meeting-123");
         let profile = temp.path().join("database-copy");
@@ -286,6 +333,143 @@ mod tests {
         for folder in [&original, &profile, &copy] {
             fs::create_dir_all(folder).unwrap();
         }
-        assert!(approved_folder(&original, &profile.canonicalize().unwrap(), Some(&copy.canonicalize().unwrap())).is_err());
+        assert_eq!(
+            approved_folder(
+                &original,
+                &profile.canonicalize().unwrap(),
+                Some(&copy.canonicalize().unwrap()),
+            )
+            .unwrap(),
+            None,
+        );
+    }
+
+    #[test]
+    fn rejects_relative_recording_paths_that_escape_the_profile() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        fs::create_dir(&profile).unwrap();
+        assert!(approved_folder(Path::new("../outside"), &profile, None).is_err());
+    }
+
+    #[tokio::test]
+    async fn imports_transcript_notes_and_summary_with_missing_recordings() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let recordings = root.path().join("copied-recordings");
+        let present = recordings.join("team").join("present");
+        let destination = root.path().join("target");
+        fs::create_dir(&profile).unwrap();
+        fs::create_dir_all(&present).unwrap();
+        fs::create_dir_all(recordings.join("team").join("empty")).unwrap();
+        fs::create_dir(&destination).unwrap();
+        fs::write(present.join("recording.AAC"), b"recording bytes").unwrap();
+
+        let source = profile.join("meeting_minutes.sqlite");
+        let mut original = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&source)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+        for migration in sqlx::migrate!("./migrations")
+            .iter()
+            .take_while(|m| m.version <= 20251229000000)
+        {
+            original
+                .execute(sqlx::raw_sql(&migration.sql))
+                .await
+                .unwrap();
+        }
+        let old_recordings = root.path().join("old-recordings");
+        for (id, old_folder) in [
+            ("present", old_recordings.join("team/present")),
+            ("absent", old_recordings.join("team/absent")),
+            ("empty", old_recordings.join("team/empty")),
+            ("empty-alias", old_recordings.join("backup/team/empty")),
+        ] {
+            sqlx::query("INSERT INTO meetings(id,title,created_at,updated_at,folder_path) VALUES (?,?,'old','old',?)")
+                .bind(id)
+                .bind(id)
+                .bind(old_folder.to_str().unwrap())
+                .execute(&mut original)
+                .await
+                .unwrap();
+        }
+        original
+            .execute(sqlx::raw_sql(
+                "INSERT INTO transcripts(id,meeting_id,transcript,timestamp)
+                   VALUES ('t1','absent','기존 전사','old');
+                 INSERT INTO meeting_notes(meeting_id,notes_markdown,created_at,updated_at)
+                   VALUES ('absent','기존 메모','old','old');
+                 INSERT INTO summary_processes(meeting_id,status,created_at,updated_at,result)
+                   VALUES ('absent','completed','old','old','{\"markdown\":\"기존 회의록\"}');
+                 INSERT INTO transcript_chunks(meeting_id,transcript_text,model,model_name,created_at)
+                   VALUES ('absent','기존 전사','ollama','legacy','old');",
+            ))
+            .await
+            .unwrap();
+        original.close().await.unwrap();
+        let original_bytes = fs::read(&source).unwrap();
+
+        let error = import_community_profile(&source, Some(&recordings), &destination, false)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, sqlx::Error::Protocol(message) if message.contains("녹음을 찾을 수 없습니다"))
+        );
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
+
+        import_community_profile(&source, Some(&recordings), &destination, true)
+            .await
+            .unwrap();
+        assert_eq!(fs::read(&source).unwrap(), original_bytes);
+        let mut imported = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(destination.join("meeting_minutes.sqlite")),
+        )
+        .await
+        .unwrap();
+        let folders: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT id,folder_path FROM meetings ORDER BY id")
+                .fetch_all(&mut imported)
+                .await
+                .unwrap();
+        assert_eq!(
+            &folders[..3],
+            &[
+                ("absent".into(), None),
+                ("empty".into(), None),
+                ("empty-alias".into(), None),
+            ],
+        );
+        let audio = Path::new(folders[3].1.as_deref().unwrap()).join("recording.AAC");
+        assert!(audio
+            .canonicalize()
+            .unwrap()
+            .starts_with(destination.canonicalize().unwrap()));
+        assert_eq!(fs::read(audio).unwrap(), b"recording bytes");
+        assert_eq!(
+            fs::read(present.join("recording.AAC")).unwrap(),
+            b"recording bytes"
+        );
+
+        let (transcript, notes, summary, summary_input): (String, String, String, String) =
+            sqlx::query_as(
+                "SELECT transcript, notes_markdown, json_extract(result, '$.markdown'), transcript_text
+                 FROM meetings m
+                 JOIN transcripts t ON t.meeting_id = m.id
+                 JOIN meeting_notes n ON n.meeting_id = m.id
+                 JOIN summary_processes s ON s.meeting_id = m.id
+                 JOIN transcript_chunks c ON c.meeting_id = m.id
+                 WHERE m.id = 'absent' AND s.status = 'completed'",
+            )
+            .fetch_one(&mut imported)
+            .await
+            .unwrap();
+        assert_eq!(transcript, "기존 전사");
+        assert_eq!(notes, "기존 메모");
+        assert_eq!(summary, "기존 회의록");
+        assert_eq!(summary_input, transcript);
     }
 }

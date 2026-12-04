@@ -20,9 +20,13 @@ icacls.exe $inputRoot /grant "${subject}:(OI)(CI)RX" /deny "${subject}:(OI)(CI)(
 $trustedSource = Split-Path (Split-Path $PSScriptRoot)
 icacls.exe $trustedSource /deny "${subject}:(OI)(CI)(GW,DE,DC)" | Out-Null
 
-function Start-LimitedProcess([string] $File, [string[]] $Arguments) {
+function Get-LimitedProcessRequest([string] $File, [string[]] $Arguments) {
     $data = @{file=$File; arguments=$Arguments; env=@{}} | ConvertTo-Json -Compress
-    $request = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($data))
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($data))
+}
+
+function Start-LimitedProcess([string] $File, [string[]] $Arguments) {
+    $request = Get-LimitedProcessRequest $File $Arguments
     pwsh -NoProfile -NonInteractive -File "$PSScriptRoot/start-with-test-user.ps1" -Request $request
 }
 
@@ -87,6 +91,27 @@ $env:MEETILY_INSTALLER_SHA256 = $digest
 $env:MEETILY_CODEX_PATH = $codex
 # Build the read-only fixture before the candidate runs under the same account.
 node "$PSScriptRoot/installed-check.mjs" --prepare-legacy
+
+# Observe the candidate installer's real welcome screen before the silent install.
+$preview = [Diagnostics.ProcessStartInfo]::new((Get-Command pwsh).Source)
+$preview.UseShellExecute = $false
+$preview.CreateNoWindow = $true
+$request = Get-LimitedProcessRequest $installerCopy @()
+foreach ($argument in '-NoProfile', '-NonInteractive', '-File', "$PSScriptRoot/start-with-test-user.ps1", '-Request', $request) {
+    $preview.ArgumentList.Add($argument)
+}
+$previewProcess = [Diagnostics.Process]::Start($preview)
+try {
+    $labels = powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/observe-native-ui.ps1" `
+        -Mode Installer -Executable $installerCopy -Picture (Join-Path $evidence 'installer-korean.png')
+    $labels | Set-Content -LiteralPath (Join-Path $evidence 'installer-korean.json') -Encoding utf8NoBOM
+} catch {
+    $_.Exception.Message | Set-Content -LiteralPath (Join-Path $evidence 'installer-korean-error.txt') -Encoding utf8NoBOM
+} finally {
+    # This process tree contains only the disposable preview and its exact installer copy.
+    if (!$previewProcess.HasExited) { $previewProcess.Kill($true) }
+    $previewProcess.Dispose()
+}
 Start-LimitedProcess $installerCopy @('/S', ('/D=' + $install.Replace('/', '\')))
 if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw 'The installed application is missing.' }
 

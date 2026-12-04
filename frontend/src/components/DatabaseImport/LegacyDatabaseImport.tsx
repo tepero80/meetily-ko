@@ -17,6 +17,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
   const [importState, setImportState] = useState<ImportState>('idle');
   const [detectedPath, setDetectedPath] = useState<string | null>(null);
   const [recordingsRoot, setRecordingsRoot] = useState<string | null>(null);
+  const [allowMissingRecordings, setAllowMissingRecordings] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
 
   const handleBrowse = async () => {
@@ -41,6 +42,8 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
 
       if (dbPath) {
         setDetectedPath(dbPath);
+        setRecordingsRoot(null);
+        setAllowMissingRecordings(false);
         setImportState('idle');
       } else {
         setErrorMessage('데이터베이스를 찾지 못했습니다. 이전 Meetily의 meeting_minutes.sqlite 복사본을 선택하세요.');
@@ -75,10 +78,12 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
 
     try {
       setImportState('importing');
+      setErrorMessage('');
 
       await invoke('import_and_initialize_database', {
         legacyDbPath: detectedPath,
         recordingsRoot,
+        allowMissingRecordings,
       });
 
       setImportState('success');
@@ -113,6 +118,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
 
   const isLoading = ['selecting', 'detecting', 'importing', 'success'].includes(importState);
   const canImport = detectedPath && !isLoading;
+  const isCommunityProfile = detectedPath?.toLowerCase().endsWith('.sqlite');
 
   return (
     <Dialog open={isOpen} onOpenChange={() => {}}>
@@ -148,12 +154,28 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
                 </>
               )}
             </button>
-            {detectedPath?.toLowerCase().endsWith('.sqlite') && (
-              <button type="button" onClick={handleBrowseRecordings} disabled={isLoading}
-                className="w-full rounded-lg border px-4 py-3 text-left disabled:opacity-50">
-                <span>녹음 폴더 선택</span>
-                {recordingsRoot && <span className="block break-all text-xs">{recordingsRoot}</span>}
-              </button>
+            {isCommunityProfile && (
+              <>
+                <button type="button" onClick={handleBrowseRecordings} disabled={isLoading}
+                  className="w-full rounded-lg border px-4 py-3 text-left disabled:opacity-50">
+                  <span>녹음 폴더 선택</span>
+                  {recordingsRoot && <span className="block break-all text-xs">{recordingsRoot}</span>}
+                </button>
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={allowMissingRecordings}
+                    disabled={isLoading}
+                    aria-describedby="missing-recordings-description"
+                    onChange={(event) => setAllowMissingRecordings(event.target.checked)}
+                  />
+                  <span>녹음을 찾을 수 없는 회의는 전사와 회의록만 가져오기</span>
+                </label>
+                <p id="missing-recordings-description" className="text-xs text-gray-600">
+                  해당 회의의 메모도 가져옵니다. 녹음이 없으면 다시 듣기는 사용할 수 없습니다.
+                </p>
+              </>
             )}
           </div>
 
@@ -172,7 +194,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
 
           {/* Error Message */}
           {importState === 'error' && errorMessage && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
+            <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg">
               <div className="flex items-start gap-2">
                 <XCircle className="h-5 w-5 text-red-600 mt-0.5 flex-shrink-0" />
                 <div className="flex-1">

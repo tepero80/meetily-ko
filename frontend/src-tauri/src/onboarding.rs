@@ -7,6 +7,8 @@ use anyhow::Result;
 use crate::state::AppState;
 use crate::database::repositories::setting::SettingsRepository;
 
+static ONBOARDING_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct OnboardingStatus {
@@ -81,12 +83,17 @@ pub async fn save_onboarding_status<R: Runtime>(
     app: &AppHandle<R>,
     status: &OnboardingStatus,
 ) -> Result<()> {
-    info!("Saving onboarding status: step={}, completed={}",
-          status.current_step, status.completed);
-
-    // Get or create store
+    let _write = ONBOARDING_WRITE.lock().await;
     let store = app.store("onboarding-status.json")
         .map_err(|e| anyhow::anyhow!("Failed to access onboarding store: {}", e))?;
+    if !status.completed
+        && store.get("status").and_then(|saved| saved["completed"].as_bool()) == Some(true)
+    {
+        // A stale WebView autosave can arrive after the completion command.
+        return Ok(());
+    }
+    info!("Saving onboarding status: step={}, completed={}",
+          status.current_step, status.completed);
 
     // Update last_updated timestamp
     let mut status = status.clone();
@@ -111,6 +118,7 @@ pub async fn save_onboarding_status<R: Runtime>(
 pub async fn reset_onboarding_status<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<()> {
+    let _write = ONBOARDING_WRITE.lock().await;
     info!("Resetting onboarding status");
 
     let store = app.store("onboarding-status.json")

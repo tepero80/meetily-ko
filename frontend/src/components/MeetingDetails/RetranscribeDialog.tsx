@@ -155,7 +155,7 @@ export function RetranscribeDialog({
 
             setIsProcessing(false);
             toast.success(
-              `Retranscription complete! ${event.payload.segments_count} segments created.`
+              `다시 전사를 완료했습니다. 전사 구간 ${event.payload.segments_count}개를 저장했습니다.`
             );
             onCompleteRef.current?.();
             onOpenChangeRef.current(false);
@@ -177,7 +177,7 @@ export function RetranscribeDialog({
             await Analytics.trackError('enhance_transcript_failed', event.payload.error);
 
             setIsProcessing(false);
-            setError(event.payload.error);
+            setError('오디오를 다시 전사하지 못했습니다. 녹음 파일과 전사 모델을 확인하세요.');
           }
         }
       );
@@ -199,7 +199,7 @@ export function RetranscribeDialog({
 
   const handleStartRetranscription = async () => {
     if (!meetingFolderPath) {
-      setError('Meeting folder path not available');
+      setError('이 회의의 녹음 폴더를 찾을 수 없습니다.');
       return;
     }
 
@@ -225,7 +225,7 @@ export function RetranscribeDialog({
     } catch (err: any) {
       setIsProcessing(false);
       const errorMsg = typeof err === 'string' ? err : (err?.message || String(err));
-      setError(errorMsg);
+      setError('다시 전사를 시작하지 못했습니다. 녹음 파일과 전사 모델을 확인하세요.');
 
       await Analytics.trackError('enhance_transcript_failed', errorMsg);
     }
@@ -293,10 +293,10 @@ export function RetranscribeDialog({
           </DialogTitle>
           <DialogDescription>
             {isProcessing
-              ? progress?.message || 'Processing audio...'
+              ? progress?.message || '오디오를 처리하는 중…'
               : error
-                ? 'An error occurred during retranscription'
-                : 'Re-process the audio with different language settings'}
+                ? '오류가 발생했습니다. during retranscription'
+                : '다른 언어 설정으로 오디오를 다시 전사하세요.'}
           </DialogDescription>
         </DialogHeader>
 

@@ -92,7 +92,7 @@ export function usePaginatedTranscripts({
         } catch (err) {
             if (!isCurrentRequest(requestId)) return null;
             console.error('Failed to load meeting metadata:', err);
-            setError('Failed to load meeting details');
+            setError('회의 정보를 불러오지 못했습니다.');
             return null;
         }
     }, [meetingId, isCurrentRequest]);
@@ -141,7 +141,7 @@ export function usePaginatedTranscripts({
         } catch (err) {
             if (!isCurrentRequest(requestId)) return [];
             console.error('Failed to load transcripts:', err);
-            setError('Failed to load transcripts');
+            setError('전사문을 불러오지 못했습니다.');
             return [];
         }
     }, [meetingId, isCurrentRequest]);

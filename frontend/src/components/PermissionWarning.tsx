@@ -116,8 +116,8 @@ export function PermissionWarning({
               <>
                 <p className="mb-3">
                   {hasMicrophone
-                    ? 'System audio capture is not available. You can still record with your microphone, but computer audio won\'t be captured.'
-                    : 'System audio capture is also not available.'}
+                    ? '시스템 오디오를 녹음할 수 없습니다. 마이크로 녹음을 계속할 수 있습니다.'
+                    : '시스템 오디오도 녹음할 수 없습니다.'}
                 </p>
                 {isMacOS && (
                   <div className="space-y-2 text-sm mb-4">

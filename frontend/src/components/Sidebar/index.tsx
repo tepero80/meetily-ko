@@ -351,7 +351,7 @@ const Sidebar: React.FC = () => {
     } catch (error) {
       console.error('Failed to delete meeting:', error);
       toast.error("회의를 삭제하지 못했습니다", {
-        description: error instanceof Error ? error.message : String(error)
+        description: '잠시 후 다시 시도하세요.'
       });
     }
   };
@@ -413,7 +413,7 @@ const Sidebar: React.FC = () => {
     } catch (error) {
       console.error('Failed to update meeting title:', error);
       toast.error("회의 제목을 변경하지 못했습니다", {
-        description: error instanceof Error ? error.message : String(error)
+        description: '잠시 후 다시 시도하세요.'
       });
     }
   };
@@ -667,6 +667,8 @@ const Sidebar: React.FC = () => {
       {/* Floating collapse button */}
       <button
         onClick={toggleCollapse}
+        aria-label={isCollapsed ? '사이드바 펼치기' : '사이드바 접기'}
+        aria-expanded={!isCollapsed}
         className="absolute -right-6 top-20 z-50 p-1 bg-white hover:bg-gray-100 rounded-full shadow-lg border"
         style={{ transform: 'translateX(50%)' }}
       >

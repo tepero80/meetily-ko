@@ -30,6 +30,15 @@ export interface ImportError {
   error: string;
 }
 
+function importErrorMessage(error: unknown): string {
+  const detail = error instanceof Error ? error.message : String(error);
+  if (detail.startsWith('Unsupported format:')) return '지원하지 않는 오디오 형식입니다. 다른 파일을 선택하세요.';
+  if (detail.startsWith('File does not exist:')) return '오디오 파일을 찾지 못했습니다. 파일 경로를 확인하세요.';
+  if (detail.startsWith('File too large:')) return '오디오 파일이 너무 큽니다. 더 작은 파일을 선택하세요.';
+  if (detail === 'Import already in progress') return '다른 오디오 파일을 가져오고 있습니다. 작업이 끝난 뒤 다시 시도하세요.';
+  return '오디오 파일을 처리하지 못했습니다. 파일과 전사 모델을 확인한 뒤 다시 시도하세요.';
+}
+
 export type ImportStatus = 'idle' | 'validating' | 'processing' | 'complete' | 'error';
 
 export interface UseImportAudioOptions {
@@ -114,8 +123,8 @@ export function useImportAudio({
             await applyPinnedSummaryLanguageToMeeting(event.payload.meeting_id);
           } catch (error) {
             console.warn('Failed to apply pinned summary language to imported meeting:', error);
-            toast.warning('Could not apply default summary language', {
-              description: 'The imported meeting was saved, but the default summary language was not applied.',
+            toast.warning('기본 회의록 언어를 적용하지 못했습니다.', {
+              description: '회의는 저장되었습니다. 회의를 열어 회의록 언어를 선택하세요.',
             });
           }
           onCompleteRef.current?.(event.payload);
@@ -136,9 +145,11 @@ export function useImportAudio({
 
           await Analytics.trackError('import_audio_failed', event.payload.error);
 
+          console.error('Failed to import audio:', event.payload.error);
+          const message = importErrorMessage(event.payload.error);
           setStatus('error');
-          setError(event.payload.error);
-          onErrorRef.current?.(event.payload.error);
+          setError(message);
+          onErrorRef.current?.(message);
         }
       );
       if (cleanedUpRef.current) {
@@ -173,9 +184,10 @@ export function useImportAudio({
         setStatus('idle');
         return null;
       }
-    } catch (err: any) {
+    } catch (err) {
+      console.error('Failed to validate audio file:', err);
       setStatus('error');
-      const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to validate file');
+      const errorMsg = importErrorMessage(err);
       setError(errorMsg);
       onErrorRef.current?.(errorMsg);
       return null;
@@ -192,9 +204,10 @@ export function useImportAudio({
       setFileInfo(result);
       setStatus('idle');
       return result;
-    } catch (err: any) {
+    } catch (err) {
+      console.error('Failed to validate audio file:', err);
       setStatus('error');
-      const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to validate file');
+      const errorMsg = importErrorMessage(err);
       setError(errorMsg);
       onErrorRef.current?.(errorMsg);
       return null;
@@ -233,12 +246,13 @@ export function useImportAudio({
           model: model || null,
           provider: provider || null,
         });
-      } catch (err: any) {
+      } catch (err) {
+        console.error('Failed to start audio import:', err);
         setStatus('error');
-        const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to start import');
+        const errorMsg = importErrorMessage(err);
         setError(errorMsg);
 
-        await Analytics.trackError('import_audio_failed', errorMsg);
+        await Analytics.trackError('import_audio_failed', String(err));
 
         onErrorRef.current?.(errorMsg);
       }

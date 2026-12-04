@@ -125,8 +125,8 @@ export default function Home() {
       if (result.success) {
         toast.success('회의를 복구했습니다.', {
           description: result.audioRecoveryStatus?.status === 'success'
-            ? 'Transcripts and audio recovered'
-            : 'Transcripts recovered (no audio available)',
+            ? '전사문과 녹음 파일을 복구했습니다.'
+            : '전사문을 복구했습니다. 녹음 파일을 찾지 못했습니다.',
           action: result.meetingId ? {
             label: '회의 열기',
             onClick: () => {
@@ -152,8 +152,9 @@ export default function Home() {
         }
       }
     } catch (error) {
+      console.error('Failed to recover meeting:', error);
       toast.error('회의를 복구하지 못했습니다', {
-        description: error instanceof Error ? error.message : '알 수 없는 오류가 발생했습니다',
+        description: '녹음 파일과 저장 공간을 확인하고 다시 시도하세요.',
       });
       throw error;
     }

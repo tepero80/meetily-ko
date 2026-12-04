@@ -188,7 +188,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         setModels(modelList);
         setError('');
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load Ollama models');
+        setError('Ollama 모델을 불러오지 못했습니다. Ollama 실행 상태와 주소를 확인하세요.');
         console.error('Error loading models:', err);
       }
     };
@@ -362,7 +362,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         }
       } catch (error) {
         console.error('Failed to load device preferences:', error);
-        toast.error('Could not load saved recording devices', { description: String(error) });
+        toast.error('저장된 녹음 장치를 불러오지 못했습니다.', { description: '녹음 설정에서 사용할 장치를 다시 선택하세요.' });
       }
     };
     loadDevicePreferences();

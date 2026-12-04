@@ -388,7 +388,7 @@ pub async fn api_get_summary<R: Runtime>(
     }
     drop(_start_guard);
 
-    match SummaryProcessesRepository::get_summary_data_for_meeting(pool, &meeting_id).await {
+    match SummaryProcessesRepository::get_summary_data(pool, &meeting_id).await {
         Ok(Some(process)) => {
             let mut status = process.status.to_lowercase();
             let mut error = process.error;
@@ -409,7 +409,7 @@ pub async fn api_get_summary<R: Runtime>(
             if status == "completed" && !data.as_ref().is_some_and(summary_is_renderable) {
                 status = "error".to_string();
                 error = Some(
-                    "Stored summary data is missing or invalid. Generate the summary again."
+                    "저장된 회의록 내용이 없거나 읽을 수 없습니다. 회의록을 다시 작성해 주세요."
                         .to_string(),
                 );
                 data = None;

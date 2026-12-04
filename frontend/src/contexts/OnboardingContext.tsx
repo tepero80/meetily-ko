@@ -39,6 +39,7 @@ interface ParakeetProgressInfo {
 interface OnboardingContextType {
   currentStep: number;
   completed: boolean;
+  isLoadingStatus: boolean;
   parakeetDownloaded: boolean;
   parakeetProgress: number;
   parakeetProgressInfo: ParakeetProgressInfo;
@@ -79,6 +80,7 @@ const OnboardingContext = createContext<OnboardingContextType | undefined>(undef
 export function OnboardingProvider({ children }: { children: React.ReactNode }) {
   const [currentStep, setCurrentStep] = useState(1);
   const [completed, setCompleted] = useState(false);
+  const [isLoadingStatus, setIsLoadingStatus] = useState(true);
   const [parakeetDownloaded, setParakeetDownloaded] = useState(false);
   const [parakeetProgress, setParakeetProgress] = useState(0);
   const [parakeetProgressInfo, setParakeetProgressInfo] = useState<ParakeetProgressInfo>({
@@ -152,7 +154,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
   // Load status on mount and initialize database
   useEffect(() => {
-    loadOnboardingStatus();
+    void loadOnboardingStatus().finally(() => setIsLoadingStatus(false));
     checkDatabaseStatus();
     initializeDatabaseInBackground();
   }, []);
@@ -230,7 +232,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
     // Don't auto-save if completed (to avoid overwriting completion status)
     // Also don't auto-save if we are currently in the process of completing
-    if (completed || isCompletingRef.current) return;
+    if (isLoadingStatus || completed || isCompletingRef.current) return;
 
     saveTimeoutRef.current = setTimeout(() => {
       saveOnboardingStatus();
@@ -239,7 +241,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     return () => {
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
-  }, [currentStep, parakeetDownloaded, summaryModelDownloaded, completed]);
+  }, [isLoadingStatus, currentStep, parakeetDownloaded, summaryModelDownloaded, completed]);
 
   // Listen to Parakeet download progress
   useEffect(() => {
@@ -602,6 +604,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       value={{
         currentStep,
         completed,
+        isLoadingStatus,
         parakeetDownloaded,
         parakeetProgress,
         parakeetProgressInfo,

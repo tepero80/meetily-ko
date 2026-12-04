@@ -32,7 +32,7 @@ export function PermissionsStep() {
       try {
         await invoke('open_system_settings');
       } catch {
-        alert('Please enable microphone access in System Preferences > Security & Privacy > Microphone');
+        alert('시스템 설정의 개인정보 보호 및 보안에서 마이크 접근을 허용하세요.');
       }
       return;
     }

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { requiredWindowsScreens } from './evidence-contract.mjs';
+import { requiredWindowsEvidence, requiredWindowsScreens } from './evidence-contract.mjs';
+import {
+  observeMessages, runtimeKoreanViolations, withoutRecordingDevices, replaceLegacyPicker, pauseRecordingSave,
+  untranslatedActions,
+} from './runtime-korean.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -27,6 +31,8 @@ const legacyDb = process.env.MEETILY_LEGACY_DB;
 assert.ok(legacyApp && legacyDb, 'The official v0.5.0 database and executable are required.');
 const visited = [];
 const screenFailures = {};
+const observedRuntimeMessages = new Set();
+const observedActionLabels = new Set();
 assert.ok(!existsSync(database) && !existsSync(log), 'Use a fresh disposable Windows profile and call log.');
 mkdirSync(evidence, { recursive: true });
 
@@ -90,6 +96,11 @@ class Desktop {
       });
       this.sequence = 0;
       await until('Tauri bridge is unavailable.', () => this.evaluate('typeof window.__TAURI_INTERNALS__?.invoke === "function"'));
+      if (executable === app) {
+        await this.send('Page.enable');
+        await this.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observeMessages + ')()' });
+        await this.evaluate('(' + observeMessages + ')()');
+      }
     } catch (error) {
       await this.stop();
       throw error;
@@ -137,19 +148,29 @@ class Desktop {
       () => this.evaluate('document.body.innerText.includes(' + JSON.stringify(expected) + ')'));
   }
 
-  navigate(path) {
+  async collectRuntimeMessages(required = false) {
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    const messages = await this.evaluate('window.meetilyObservedMessages?.() ?? null');
+    if (required) assert.ok(Array.isArray(messages), 'Installed screen messages were not observed.');
+    for (const message of messages ?? []) observedRuntimeMessages.add(message);
+  }
+
+  async navigate(path) {
+    await this.collectRuntimeMessages();
     return this.send('Page.navigate', { url: new URL(path, this.origin).href });
   }
 
   async capture(name, text) {
-    await this.text(text);
-    if (requiredWindowsScreens.includes(name)) {
-      assert.equal(await this.evaluate('document.documentElement.lang'), 'ko');
-      assert.ok(!visited.includes(name), 'Duplicate screen evidence: ' + name);
-    }
+    if (text) await this.text(text);
+    assert.equal(await this.evaluate('document.documentElement.lang'), 'ko');
+    await this.collectRuntimeMessages(true);
+    const labels = await this.evaluate(`Array.from(document.querySelectorAll('button, [role="tab"], [role="menuitem"]'))
+      .filter(element => element.getClientRects().length && !element.closest('[contenteditable], [aria-hidden="true"]'))
+      .flatMap(element => [element.getAttribute('aria-label'), element.getAttribute('title'), element.innerText]).filter(Boolean)`);
+    for (const label of labels) observedActionLabels.add(label);
     const picture = await this.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(join(evidence, name + '.png'), Buffer.from(picture.data, 'base64'));
-    if (requiredWindowsScreens.includes(name)) visited.push(name);
+    visitScreen(name);
   }
 
   async stop() {
@@ -157,6 +178,9 @@ class Desktop {
     this.child = null;
     if (child?.exitCode === null) {
       const closed = new Promise(done => child.once('exit', done));
+      await this.collectRuntimeMessages().catch(error => {
+        screenFailures['runtime-observation'] = error.message;
+      });
       // Ask the native process plugin to exit; the socket may close before its acknowledgment.
       const exit = this.socket?.readyState === WebSocket.OPEN
         ? this.evaluate('void window.__TAURI_INTERNALS__.invoke("plugin:process|exit", {code:0})').catch(() => {})
@@ -182,15 +206,22 @@ function starts() {
 
 const desktop = new Desktop();
 const samplePath = sample => join(input, 'samples', sample.pcmFile);
+function visitScreen(name) {
+  assert.ok(requiredWindowsScreens.includes(name), 'Unknown screen evidence: ' + name);
+  assert.ok(!visited.includes(name), 'Duplicate screen evidence: ' + name);
+  visited.push(name);
+}
+
 async function verifyScreen(name, check) {
   try {
-    await check();
+    return await check();
   } catch (error) {
     screenFailures[name] = error.message;
+    console.warn(name + ': ' + error.message);
   }
 }
 
-async function click(label, selector = 'button,[role=tab],[role=menuitem]') {
+async function click(label, selector = 'button,[role=tab],[role=menuitem]', { hover = false } = {}) {
   const query = JSON.stringify(selector);
   const expected = JSON.stringify(label);
   const point = await until('Missing control: ' + label, () => desktop.evaluate('(() => {' +
@@ -199,6 +230,8 @@ async function click(label, selector = 'button,[role=tab],[role=menuitem]') {
     ' || e.getAttribute("title") === ' + expected + ') && !e.disabled);' +
     'if (!element) return false; element.scrollIntoView({block:"center", inline:"nearest"});' +
     'const rect = element.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()'));
+  await desktop.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  if (hover) return;
   await desktop.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
   await desktop.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
 }
@@ -221,52 +254,83 @@ function capturedInputs() {
   return readFileSync(log, 'utf8').split(/\r?\n/).filter(line => line.startsWith('input '));
 }
 
+async function playRecordingSample() {
+  const speech = samplePath(manifest.samples.find(sample => sample.id === '1559'));
+  const command = "$player=[System.Media.SoundPlayer]::new($env:MEETILY_RECORDING_SAMPLE);$player.PlaySync()";
+  const encoded = Buffer.from(command, 'utf16le').toString('base64');
+  const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded];
+  const playbackEnv = { MEETILY_RECORDING_SAMPLE: speech };
+  const executable = join(process.env.WINDIR, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const playback = process.env.MEETILY_TEST_USER
+    ? spawn('pwsh', testUserLauncher(executable, args, playbackEnv), { windowsHide: true, stdio: 'ignore' })
+    : spawn('powershell.exe', args, { env: { ...process.env, ...playbackEnv }, windowsHide: true, stdio: 'ignore' });
+  await new Promise((resolvePlayback, rejectPlayback) => {
+    playback.once('error', rejectPlayback);
+    playback.once('exit', code => code === 0 ? resolvePlayback() : rejectPlayback(new Error('Fixture playback failed.')));
+  });
+}
+
 async function verifyRecordingFinalization() {
   const mic = process.env.MEETILY_TEST_RECORDING_MIC;
   const system = process.env.MEETILY_TEST_RECORDING_SYSTEM;
   // The runner must supply a test microphone, not the host's physical input.
-  if (!mic || !system) return false;
-  const meetingName = '녹음 종료와 마지막 발화 검증';
-  await desktop.invoke('start_recording_with_devices_and_meeting', {
-    micDeviceName: mic, systemDeviceName: system, meetingName,
+  assert.ok(mic && system, 'The disposable audio loopback devices are not configured.');
+  const devices = await desktop.invoke('get_audio_devices');
+  assert.ok(devices.some(device => device.device_type === 'Input' && device.name === mic));
+  assert.ok(devices.some(device => device.device_type === 'Output' && device.name === system));
+
+  const preferences = await desktop.invoke('get_recording_preferences');
+  await desktop.invoke('set_recording_preferences', {
+    preferences: {
+      ...preferences, auto_save: true, device_selection_version: [1, 1],
+      preferred_mic_device: mic, preferred_system_device: system,
+    },
   });
+  // Reload so the app uses the stored devices when Start is clicked.
+  await desktop.navigate('/');
+  await desktop.text('녹음을 시작하면 전사문이 표시됩니다.');
+  const original = new Set((await desktop.invoke('api_get_meetings')).map(row => row.id));
+  await click('녹음 시작', 'button[aria-label="녹음 시작"]');
+  await until('Audio capture did not start.', () => desktop.invoke('is_recording'));
+  await click('녹음 종료', 'button', { hover: true });
+  await desktop.capture('recording-korean', '녹음 종료');
+  await playRecordingSample();
+  const beforeStop = starts();
+  assert.equal(beforeStop, 0);
+  assert.ok((await desktop.invoke('api_get_meetings')).every(row => original.has(row.id)));
+  await desktop.evaluate('(' + pauseRecordingSave + ')()');
+  let beforeCommit;
   try {
-    await until('Audio capture did not start.', () => desktop.invoke('is_recording'));
-    const speech = samplePath(manifest.samples.find(sample => sample.id === '1559'));
-    const command = "$player=[System.Media.SoundPlayer]::new($env:MEETILY_RECORDING_SAMPLE);$player.PlaySync()";
-    const encoded = Buffer.from(command, 'utf16le').toString('base64');
-    const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded];
-    const playbackEnv = { MEETILY_RECORDING_SAMPLE: speech };
-    const request = Buffer.from(JSON.stringify({
-      file: join(process.env.WINDIR, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      arguments: args, env: playbackEnv,
-    })).toString('base64');
-    const playback = process.env.MEETILY_TEST_USER
-      ? spawn('pwsh', ['-NoProfile', '-NonInteractive', '-File',
-        join(directory, 'start-with-test-user.ps1'), '-Request', request], { windowsHide: true, stdio: 'ignore' })
-      : spawn('powershell.exe', args, { env: { ...process.env, ...playbackEnv }, windowsHide: true, stdio: 'ignore' });
-    await new Promise((resolvePlayback, rejectPlayback) => {
-      playback.once('error', rejectPlayback);
-      playback.once('exit', code => code === 0 ? resolvePlayback() : rejectPlayback(new Error('Fixture playback failed.')));
-    });
-    assert.equal(starts(), 0);
-    assert.equal((await desktop.invoke('api_get_meetings')).some(row => row.title === meetingName), false);
+    await click('녹음 종료');
+    await until('Recording Stop did not try to save.', () => desktop.evaluate('window.meetilyRecordingSavePending'));
+    assert.ok((await desktop.invoke('api_get_meetings')).every(row => original.has(row.id)));
+    assert.equal(await desktop.evaluate('(' + readButtons + ').some(button => !button.disabled)'), false);
+    beforeCommit = starts();
+    assert.equal(beforeCommit, 0);
   } finally {
-    await desktop.invoke('stop_recording', { args: { save_path: '' } });
+    await desktop.evaluate('window.meetilyResumeRecordingSave?.()');
   }
-  assert.equal(starts(), 0);
-  assert.equal((await desktop.invoke('api_get_meetings')).some(row => row.title === meetingName), false);
-  const saved = await desktop.invoke('api_save_transcript', {
-    meetingTitle: meetingName, transcripts: [], recordingFinalization: true,
-  });
-  assert.equal(saved.transcript_ready, true);
-  const records = await desktop.invoke('api_get_meeting_transcripts', { meetingId: saved.meeting_id, limit: 100, offset: 0 });
+  const newId = await until('Recording Stop did not open the saved meeting.', () => desktop.evaluate(`
+    /^\\/meeting-details(?:\\.html)?$/.test(location.pathname) &&
+    new URLSearchParams(location.search).get('source') === 'recording' &&
+    !!document.querySelector('[role="tablist"]') && new URLSearchParams(location.search).get('id')
+  `), 240_000);
+  assert.ok(!original.has(newId), 'Recording Stop did not open a newly saved meeting.');
+  assert.equal(await desktop.invoke('is_recording'), false);
+  const metadata = await desktop.invoke('api_get_meeting_metadata', { meetingId: newId });
+  assert.equal(metadata.transcript_ready, true);
+  const records = await desktop.invoke('api_get_meeting_transcripts', { meetingId: newId, limit: 100, offset: 0 });
   const normalize = text => text.normalize('NFC').replace(/[^\p{L}\p{N}]/gu, '');
   const phrase = normalize(manifest.lastWords);
   assert.ok(phrase.length > 0);
-  assert.ok(normalize(records.transcripts.map(record => record.text).join(' ')).endsWith(phrase));
-  assert.equal(starts(), 0);
-  return true;
+  assert.ok(normalize(records.transcripts.map(record => record.text).join(' ')).endsWith(phrase),
+    'The persisted transcript lost the end of the recording.');
+  await until('The recorded meeting did not enable the summary button.', () =>
+    desktop.evaluate('(' + readButtons + ').some(button => !button.disabled)'));
+  await desktop.capture('recording-saved-korean', '회의록 작성');
+  const afterOpen = starts();
+  assert.equal(afterOpen, 0);
+  return { openedFromStop: true, lastPhrasePersisted: true, beforeStop, beforeCommit, afterOpen };
 }
 
 const readButtons = String.raw`Array.from(document.querySelectorAll('button')).filter(button =>
@@ -303,26 +367,121 @@ async function prepareLegacyFixture() {
   python('installed-fixture.py', 'prepare', input, legacyDb, fixtureAudio);
 }
 
+async function checkPermissionGuidance() {
+  const { identifier } = await desktop.send('Page.addScriptToEvaluateOnNewDocument',
+    { source: '(' + withoutRecordingDevices + ')()' });
+  try {
+    await desktop.navigate('/');
+    await desktop.text('시스템 설정에서 마이크 권한을 확인하세요.');
+    await desktop.capture('permissions-korean');
+  } finally {
+    await desktop.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    await desktop.navigate('/');
+  }
+}
+
+async function checkSearch() {
+  if (await desktop.evaluate('!!document.querySelector(\'button[aria-label="사이드바 펼치기"]\')')) {
+    await click('사이드바 펼치기');
+  }
+  const field = 'input[placeholder="회의 내용 검색…"]';
+  await click(null, field);
+  const query = '녹음 없이 보존된 전사 문장';
+  await desktop.send('Input.insertText', { text: query });
+  await desktop.text(query);
+  await desktop.capture('search-korean', '검색 일치');
+  await click('녹음 없는 이전 회의', 'span');
+  await until('Search did not open its matching meeting.', () => desktop.evaluate(
+    'new URLSearchParams(location.search).get("id") === "meeting-legacy-no-audio"'));
+  await desktop.navigate('/');
+}
+
+async function checkExport() {
+  await desktop.send('Browser.setPermission', {
+    permission: { name: 'clipboard-read' }, setting: 'granted', origin: desktop.origin,
+  });
+  await click('회의록 복사');
+  await desktop.capture('export-korean', '회의록을 클립보드에 복사했습니다');
+  const markdown = await desktop.evaluate('navigator.clipboard.readText()');
+  assert.match(markdown, /^# 회의록:/);
+  assert.match(markdown, /\*\*회의 ID:\*\* meeting-legacy-ko/);
+  assert.match(markdown, /\*\*날짜:\*\* \d{4}년 \d{1,2}월 \d{1,2}일/);
+  assert.match(markdown, /\*\*복사한 시간:\*\* \d{4}년 \d{1,2}월 \d{1,2}일/);
+  assert.match(markdown, /기존 결정 사항/);
+}
+
+function checkNativeScreen(name, mode) {
+  const picture = join(evidence, name + '.png');
+  const scriptPath = join(directory, 'observe-native-ui.ps1');
+  const labels = JSON.parse(execFileSync('powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-File', scriptPath, '-Mode', mode, '-Executable', app, '-Picture', picture],
+    { encoding: 'utf8', timeout: 45_000, windowsHide: true }));
+  assert.ok(Array.isArray(labels) && labels.length > 0 && existsSync(picture));
+  for (const label of labels) observedRuntimeMessages.add(label);
+  assert.deepEqual(runtimeKoreanViolations(labels), []);
+  visitScreen(name);
+}
+
 async function checkInstalledApp() {
   const legacySource = join(input, 'copied-profile', 'meeting_minutes.sqlite');
   const expected = JSON.parse(readFileSync(join(input, 'expected.json'), 'utf8'));
 
+  await verifyScreen('installer-korean', async () => {
+    const installerLabels = join(evidence, 'installer-korean.json');
+    const nativeError = join(evidence, 'installer-korean-error.txt');
+    assert.ok(existsSync(installerLabels), existsSync(nativeError) ? readFileSync(nativeError, 'utf8')
+      : 'No interactive installer evidence was collected.');
+    const labels = JSON.parse(readFileSync(installerLabels, 'utf8'));
+    assert.ok(Array.isArray(labels) && labels.length > 0 && existsSync(join(evidence, 'installer-korean.png')));
+    assert.deepEqual(runtimeKoreanViolations(labels), []);
+    visitScreen('installer-korean');
+  });
   await desktop.start();
   desktop.origin = await desktop.evaluate('location.origin');
-  await desktop.capture('initial-korean', 'Meetily에 오신 것을 환영합니다');
   await desktop.capture('profile-import-korean', '이전 Meetily 데이터가 있습니까?');
-  await desktop.invoke('import_and_initialize_database', {
-    legacyDbPath: legacySource, recordingsRoot: join(input, 'copied-recordings'),
-  });
-  await desktop.navigate('/');
+  const pickerPaths = { database: legacySource, recordings: join(input, 'copied-recordings') };
+  await desktop.evaluate('(' + replaceLegacyPicker + ')(' + JSON.stringify(pickerPaths) + ')');
+  try {
+    await click('데이터베이스 찾아보기');
+    await desktop.text('데이터베이스를 찾았습니다.');
+    await click('녹음 폴더 선택');
+    await desktop.text(pickerPaths.recordings);
+    await click('데이터베이스 가져오기');
+    await desktop.capture('profile-import-error', '일부 회의의 녹음을 찾을 수 없습니다.');
+    assert.equal(existsSync(database), false, 'Declining a missing recording changed the candidate profile.');
+    await click(null, 'input[type="checkbox"][aria-describedby="missing-recordings-description"]');
+    await click('데이터베이스 가져오기');
+    await until('The test profile was not imported.', () => existsSync(database));
+  } finally {
+    await desktop.evaluate('window.meetilyRestorePicker?.()').catch(() => {});
+  }
+  await until('The legacy import did not return to the welcome screen.', () => desktop.evaluate(
+    '!!document.body && !document.querySelector(\'[role="dialog"]\') && document.body.innerText.includes("시작하기")'));
+  await desktop.capture('initial-korean', 'Whisper로 이 컴퓨터에서 전사합니다');
   await click('시작하기');
   await desktop.capture('setup-korean', '초기 설정');
   await click('계속');
   await desktop.capture('model-setup-korean', '한국어 음성 전사 준비');
   await click('설정 완료');
   await desktop.capture('home-korean', '녹음을 시작하면 전사문이 표시됩니다.');
+  const completed = await desktop.invoke('get_onboarding_status');
+  assert.equal(completed.completed, true);
+  await desktop.invoke('save_onboarding_status_cmd', { status: { ...completed, completed: false, current_step: 1 } });
+  assert.equal((await desktop.invoke('get_onboarding_status')).completed, true, 'A stale autosave reset setup.');
+  await verifyScreen('permissions-korean', checkPermissionGuidance);
+  await verifyScreen('tray-korean', () => checkNativeScreen('tray-korean', 'Tray'));
+  await desktop.send('Page.bringToFront');
+  await verifyScreen('search-korean', checkSearch);
   await verifyScreen('import-korean', async () => {
-    await click(null, 'button:has(svg.lucide-upload)');
+    await desktop.text('녹음을 시작하면 전사문이 표시됩니다.');
+    await until('The audio import dialog did not open.', async () => {
+      const dialogOpen = () => desktop.evaluate(
+        'Array.from(document.querySelectorAll("[role=dialog]")).some(dialog => dialog.innerText.includes("오디오 파일 가져오기"))');
+      if (await dialogOpen()) return true;
+      await click(null, 'button:has(svg.lucide-upload)');
+      await delay(300);
+      return dialogOpen();
+    });
     await desktop.capture('import-korean', '오디오 파일 가져오기');
   });
   await desktop.navigate('/settings.html');
@@ -345,6 +504,12 @@ async function checkInstalledApp() {
   await desktop.capture('legacy-transcript', '기존 전사 확인 문장');
   await openMeeting('meeting-legacy-ko', '이전 회의 검증');
   await desktop.capture('legacy-summary', '기존 결정 사항');
+  await verifyScreen('export-korean', checkExport);
+  await openMeeting('meeting-legacy-no-audio', '녹음 없는 이전 회의');
+  await desktop.text('녹음 없이 보존된 전사 문장');
+  await desktop.text('녹음 없이 보존된 이전 회의록');
+  const missingMedia = await desktop.invoke('api_get_meeting_metadata', { meetingId: 'meeting-legacy-no-audio' });
+  assert.ok(!missingMedia.folder_path);
   const legacyRows = JSON.parse(python('installed-fixture.py', 'compare', input, profile));
   await desktop.stop();
   await desktop.start();
@@ -353,6 +518,7 @@ async function checkInstalledApp() {
   assert.deepEqual(JSON.parse(python('installed-fixture.py', 'compare', input, profile)), legacyRows);
   proof('existing-meeting-data', {
     legacyRows, release: 'v0.5.0', originalUnchanged: true, resumed: true, relocatedAac: true,
+    missingRecordingTextPreserved: true,
   });
   assert.equal(starts(), 0);
 
@@ -407,12 +573,7 @@ async function checkInstalledApp() {
   await until('The saved meeting must have an enabled summary button.', () =>
     desktop.evaluate('(' + readButtons + ').some(button => !button.disabled)'));
 
-  let recordingFinalizationVerified = false;
-  try {
-    recordingFinalizationVerified = await verifyRecordingFinalization();
-  } catch (error) {
-    writeFileSync(join(evidence, 'recording-observation.json'), JSON.stringify({ error: error.message }));
-  }
+  const recordingFinalization = await verifyScreen('recording-finalization', verifyRecordingFinalization);
 
   const meeting = 'meeting-legacy-long';
   await openMeeting(meeting, '긴 전사 검증');
@@ -444,7 +605,7 @@ async function checkInstalledApp() {
   assert.equal(starts(), 2);
   const afterFailure = await desktop.invoke('api_get_summary', { meetingId: meeting });
   assert.match(JSON.stringify(afterFailure), /Windows 테스트 회의록입니다/);
-  await desktop.capture('summary-error', '회의록을 작성하지 못했습니다');
+  await desktop.capture('summary-error', '작성하지 못했습니다');
   await desktop.text('Windows 테스트 회의록입니다.');
   await delay(700);
   assert.equal(starts(), 2);
@@ -454,18 +615,25 @@ async function checkInstalledApp() {
     (await desktop.invoke('api_get_summary', { meetingId: meeting })).status === 'completed');
   assert.equal(starts(), 3);
   assert.deepEqual(capturedInputs(), [inputLine, inputLine, inputLine]);
-  proof('manual-codex-summary', {
+  const codexMetrics = {
     before: 0, afterDoubleClick: 1, afterRelaunch: 1, afterFailure: 2, afterRetry: 3,
     recoveryCommitted: true, wholeInputVerified: true, previousSummaryPreserved: true,
-    recordingFinalizationVerified,
-  }, recordingFinalizationVerified ? 'success' : 'failure');
+    recordingFinalization,
+  };
+  const codexComplete = requiredWindowsEvidence('manual-codex-summary', codexMetrics);
+  proof('manual-codex-summary', codexMetrics, codexComplete ? 'success' : 'failure');
   const installed = process.env.MEETILY_NSIS_INSTALLED === '1';
-  const screensComplete = Object.keys(screenFailures).length === 0 &&
-    requiredWindowsScreens.every(screen => visited.includes(screen));
-  proof('windows-install-korean-ui', { installed, screens: visited, screenFailures },
-    installed && screensComplete ? 'success' : 'failure');
+  await desktop.collectRuntimeMessages();
+  const uiMetrics = {
+    installed, screens: visited, screenFailures,
+    runtimeViolations: [...new Set([
+      ...runtimeKoreanViolations([...observedRuntimeMessages]), ...untranslatedActions([...observedActionLabels]),
+    ])],
+  };
+  const screensComplete = requiredWindowsEvidence('windows-install-korean-ui', uiMetrics);
+  proof('windows-install-korean-ui', uiMetrics, screensComplete ? 'success' : 'failure');
   writeFileSync(join(evidence, 'installer.sha256'), installerSha256 + '\n');
-  if (process.env.MEETILY_TEST_USER && (!recordingFinalizationVerified || !networkBlocked || !screensComplete || !installed)) {
+  if (process.env.MEETILY_TEST_USER && (!codexComplete || !networkBlocked || !screensComplete)) {
     throw new Error('An installed UI, recording finalization or offline proof was not captured.');
   }
 }

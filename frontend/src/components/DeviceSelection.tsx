@@ -62,7 +62,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
       console.log('Fetched audio devices:', result);
     } catch (err) {
       console.error('Failed to fetch audio devices:', err);
-      setError('Failed to load audio devices. Please check your system audio settings.');
+      setError('오디오 장치를 불러오지 못했습니다. 시스템의 오디오 설정을 확인하세요.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -187,7 +187,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
       // Only monitor input devices for now (microphones)
       const deviceNames = inputDevices.map(device => device.name);
       if (deviceNames.length === 0) {
-        setError('No microphone devices found to monitor');
+        setError('오디오 레벨을 확인할 마이크를 찾지 못했습니다.');
         return;
       }
 
@@ -197,7 +197,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
       console.log('Started audio level monitoring for input devices:', deviceNames);
     } catch (err) {
       console.error('Failed to start audio level monitoring:', err);
-      setError('Failed to start audio level monitoring');
+      setError('오디오 레벨 확인을 시작하지 못했습니다.');
     }
   };
 

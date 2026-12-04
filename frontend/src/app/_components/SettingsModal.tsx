@@ -194,7 +194,7 @@ export function SettingsModals({
                 const micDevice = selectedDevices.micDevice ? cachedDeviceLabel(selectedDevices.micDevice) : 'Default';
                 const systemDevice = selectedDevices.systemDevice ? cachedDeviceLabel(selectedDevices.systemDevice) : 'Default';
                 toast.success("장치를 선택했습니다", {
-                  description: `Microphone: ${micDevice}, System Audio: ${systemDevice}`
+                  description: `마이크: ${micDevice}, 시스템 오디오: ${systemDevice}`
                 });
                 onClose('deviceSettings');
               }}
@@ -249,7 +249,7 @@ export function SettingsModals({
           {/* Fixed Header */}
           <div className="flex justify-between items-center p-6 pb-4 border-b border-gray-200">
             <h3 className="text-lg font-semibold text-gray-900">
-              {messages.modelSelector ? 'Speech Recognition Setup Required' : 'Transcription Model Settings'}
+              {messages.modelSelector ? '음성 인식 설정이 필요합니다' : '전사 모델 설정'}
             </h3>
             <button
               onClick={() => onClose('modelSelector')}
@@ -293,7 +293,7 @@ export function SettingsModals({
               onClick={() => onClose('modelSelector')}
               className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-md hover:bg-gray-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500"
             >
-              {messages.modelSelector ? 'Cancel' : 'Done'}
+              {messages.modelSelector ? '취소' : '완료'}
             </button>
           </div>
         </div>

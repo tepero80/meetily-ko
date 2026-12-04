@@ -175,7 +175,7 @@ export function SummaryGeneratorButtonGroup({
               title="회의록 양식 선택"
             >
               <FileText />
-              <span className="hidden @[40rem]:inline">Template</span>
+              <span className="hidden @[40rem]:inline">양식</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
