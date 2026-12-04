@@ -102,7 +102,7 @@ Quarterly product review session with stakeholders.
       `
     },
     'action-items': {
-      title: 'Action Items',
+      title: '할 일',
       date: '2024-12-26',
       tags: ['Tasks', 'Todo', 'Planning'],
       content: `
@@ -129,7 +129,7 @@ Quarterly product review session with stakeholders.
   const note = sampleData[params.id as keyof typeof sampleData];
 
   if (!note) {
-    return <div className="p-8">Note not found</div>;
+    return <div className="p-8">메모를 찾을 수 없습니다</div>;
   }
 
   return (

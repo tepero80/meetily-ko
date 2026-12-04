@@ -13,6 +13,7 @@ import {
 interface EmptyStateSummaryProps {
   onGenerate: () => void;
   hasModel: boolean;
+  transcriptReady?: boolean;
   isGenerating?: boolean;
   error?: string | null;
 }
@@ -20,6 +21,7 @@ interface EmptyStateSummaryProps {
 export function EmptyStateSummary({
   onGenerate,
   hasModel,
+  transcriptReady = true,
   isGenerating = false,
   error = null,
 }: EmptyStateSummaryProps) {
@@ -32,10 +34,10 @@ export function EmptyStateSummary({
     >
       <FileQuestion className="w-16 h-16 text-gray-300 mb-4" />
       <h3 className="text-lg font-semibold text-gray-900 mb-2">
-        No Summary Generated Yet
+        아직 작성된 회의록이 없습니다
       </h3>
       <p className="text-sm text-gray-500 mb-6 max-w-md">
-        Generate an AI-powered summary of your meeting transcript to get key points, action items, and decisions.
+        회의 전사문에서 핵심 내용과 결정 사항, 할 일을 정리합니다.
       </p>
 
       {error && (
@@ -50,25 +52,29 @@ export function EmptyStateSummary({
             <div>
               <Button
                 onClick={onGenerate}
-                disabled={!hasModel || isGenerating}
+                disabled={!hasModel || !transcriptReady || isGenerating}
                 className="gap-2"
               >
                 <Sparkles className="w-4 h-4" />
-                {isGenerating ? 'Generating...' : error ? 'Retry summary' : 'Generate Summary'}
+                {isGenerating ? '회의록 작성 중…' : error ? '회의록 다시 작성' : '회의록 작성'}
               </Button>
             </div>
           </TooltipTrigger>
           {!hasModel && (
             <TooltipContent>
-              <p>Please select a model in Settings first</p>
+              <p>설정에서 회의록 모델을 선택하세요</p>
             </TooltipContent>
           )}
         </Tooltip>
       </TooltipProvider>
 
+      {!transcriptReady && (
+        <p className="text-xs text-gray-600 mt-3">전사 저장이 끝나면 작성할 수 있습니다</p>
+      )}
+
       {!hasModel && (
         <p className="text-xs text-amber-600 mt-3">
-          Please select a model in Settings first
+          설정에서 회의록 모델을 선택하세요
         </p>
       )}
     </motion.div>

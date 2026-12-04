@@ -237,7 +237,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h4 className="text-sm font-medium text-gray-900">Audio Devices</h4>
+        <h4 className="text-sm font-medium text-gray-900">오디오 장치</h4>
         <div className="flex items-center space-x-2">
           {/* TODO: Monitoring */}
           {/* <button */}
@@ -274,20 +274,20 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
           <div className="flex items-center gap-2">
             <Mic className="h-4 w-4 text-gray-600" />
             <Label htmlFor="mic-selection" className="text-sm font-medium text-gray-700">
-              Microphone
+              마이크
             </Label>
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
-                  aria-label="About microphone selection"
+                  aria-label="마이크 선택 안내"
                   className="text-gray-400 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-full"
                 >
                   <CircleHelp aria-hidden="true" className="h-4 w-4" />
                 </button>
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">
-                Choose a mic to record. Default follows your system’s selected microphone.
+                녹음에 사용할 마이크를 선택하세요. 기본값은 시스템에서 선택한 마이크를 따릅니다.
               </TooltipContent>
             </Tooltip>
           </div>
@@ -297,14 +297,14 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
             disabled={disabled}
           >
             <SelectTrigger id="mic-selection" className="w-full">
-              <SelectValue placeholder="Select Microphone" />
+              <SelectValue placeholder="마이크 선택" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={encodeDeviceOption(null)}>Default Microphone</SelectItem>
+              <SelectItem value={encodeDeviceOption(null)}>기본 마이크</SelectItem>
               {selectedDevices.micDevice &&
                 !isDeviceAvailable(devices, 'Input', selectedDevices.micDevice) && (
                   <SelectItem value={encodeDeviceOption(selectedDevices.micDevice)}>
-                    {cachedDeviceLabel(selectedDevices.micDevice)} — Unavailable — choose a device
+                    {cachedDeviceLabel(selectedDevices.micDevice)} — 사용할 수 없습니다. 다른 장치를 선택하세요.
                   </SelectItem>
                 )}
               {inputDevices.map((device) => (
@@ -318,13 +318,13 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
             </SelectContent>
           </Select>
           {inputDevices.length === 0 && (
-            <p className="text-xs text-gray-500">No microphone devices found</p>
+            <p className="text-xs text-gray-500">마이크가 없습니다</p>
           )}
 
           {/* Audio Level Meters for Input Devices */}
           {showLevels && inputDevices.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-gray-100">
-              <p className="text-xs text-gray-600 font-medium">Microphone Levels:</p>
+              <p className="text-xs text-gray-600 font-medium">마이크 입력 수준</p>
               {inputDevices.map((device) => {
                 const levelData = audioLevels.get(device.name);
                 return (
@@ -362,20 +362,20 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
           <div className="flex items-center gap-2">
             <Speaker className="h-4 w-4 text-gray-600" />
             <Label htmlFor="system-selection" className="text-sm font-medium text-gray-700">
-              System Audio
+              시스템 오디오
             </Label>
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
-                  aria-label="About system audio selection"
+                  aria-label="시스템 오디오 선택 안내"
                   className="text-gray-400 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-full"
                 >
                   <CircleHelp aria-hidden="true" className="h-4 w-4" />
                 </button>
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">
-                Choose audio to record. Default follows your system’s selected output.
+                녹음할 오디오를 선택하세요. 기본값은 시스템에서 선택한 출력 장치를 따릅니다.
               </TooltipContent>
             </Tooltip>
           </div>
@@ -386,14 +386,14 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
             disabled={disabled}
           >
             <SelectTrigger id="system-selection" className="w-full">
-              <SelectValue placeholder="Select System Audio" />
+              <SelectValue placeholder="시스템 오디오 선택" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={encodeDeviceOption(null)}>Default System Audio</SelectItem>
+              <SelectItem value={encodeDeviceOption(null)}>기본 시스템 오디오</SelectItem>
               {selectedDevices.systemDevice &&
                 !isDeviceAvailable(devices, 'Output', selectedDevices.systemDevice) && (
                   <SelectItem value={encodeDeviceOption(selectedDevices.systemDevice)}>
-                    {cachedDeviceLabel(selectedDevices.systemDevice)} — Unavailable — choose a device
+                    {cachedDeviceLabel(selectedDevices.systemDevice)} — 사용할 수 없습니다. 다른 장치를 선택하세요.
                   </SelectItem>
                 )}
               {outputDevices.map((device) => (
@@ -408,7 +408,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
           </Select>
 
           {outputDevices.length === 0 && (
-            <p className="text-xs text-gray-500">No system audio devices found</p>
+            <p className="text-xs text-gray-500">시스템 오디오 장치가 없습니다</p>
           )}
 
           {/* Backend Selection - available on all platforms */}
@@ -422,8 +422,8 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
 
       {/* Info text */}
       <div className="text-xs text-gray-500 space-y-1">
-        <p>• <strong>Microphone:</strong> Records your voice and ambient sound</p>
-        <p>• <strong>System Audio:</strong> Records computer audio (music, calls, etc.)</p>
+        <p>• <strong>마이크</strong> 내 목소리와 주변 소리를 녹음합니다.</p>
+        <p>• <strong>시스템 오디오</strong> 통화나 음악 등 컴퓨터에서 재생되는 소리를 녹음합니다.</p>
       </div>
     </div>
   );

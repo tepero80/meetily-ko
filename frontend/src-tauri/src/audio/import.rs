@@ -332,7 +332,7 @@ async fn run_import<R: Runtime>(
     // Determine which provider to use (default to whisper)
     let use_parakeet = provider.as_deref() == Some("parakeet");
 
-    emit_progress(&app, "copying", 5, "Creating meeting folder...");
+    emit_progress(&app, "copying", 5, "회의 폴더를 만드는 중…");
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
@@ -344,7 +344,7 @@ async fn run_import<R: Runtime>(
     let meeting_folder = create_meeting_folder(&base_folder, &title, false)?;
 
     // Copy audio file to meeting folder
-    emit_progress(&app, "copying", 10, "Copying audio file...");
+    emit_progress(&app, "copying", 10, "오디오 파일을 복사하는 중…");
 
     let dest_filename = format!(
         "audio.{}",
@@ -371,14 +371,14 @@ async fn run_import<R: Runtime>(
         return Err(anyhow!("Import cancelled"));
     }
 
-    emit_progress(&app, "decoding", 15, "Decoding audio file...");
+    emit_progress(&app, "decoding", 15, "오디오 파일을 읽는 중…");
 
     // Decode the audio file with progress updates
     let app_for_decode = app.clone();
-    let decode_progress = Box::new(move |progress: u32, msg: &str| {
+    let decode_progress = Box::new(move |progress: u32, _: &str| {
         // Map decode progress: 15% + (progress * 0.05) to go from 15% to 20%
         let overall_progress = 15 + ((progress as f32 * 0.05) as u32);
-        emit_progress(&app_for_decode, "decoding", overall_progress, msg);
+        emit_progress(&app_for_decode, "decoding", overall_progress, "오디오 파일을 읽는 중…");
     });
 
     let path_for_decode = dest_path.clone();
@@ -394,7 +394,7 @@ async fn run_import<R: Runtime>(
         duration_seconds, decoded.sample_rate, decoded.channels
     );
 
-    emit_progress(&app, "resampling", 20, "Converting audio format...");
+    emit_progress(&app, "resampling", 20, "전사용 오디오 형식으로 변환하는 중…");
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
@@ -404,10 +404,10 @@ async fn run_import<R: Runtime>(
 
     // Convert to 16kHz mono format with progress updates
     let app_for_resample = app.clone();
-    let resample_progress = Box::new(move |progress: u32, msg: &str| {
+    let resample_progress = Box::new(move |progress: u32, _: &str| {
         // Map resample progress: 20% + (progress * 0.05) to go from 20% to 25%
         let overall_progress = 20 + ((progress as f32 * 0.05) as u32);
-        emit_progress(&app_for_resample, "resampling", overall_progress, msg);
+        emit_progress(&app_for_resample, "resampling", overall_progress, "전사용 오디오 형식으로 변환하는 중…");
     });
 
     let audio_samples = tokio::task::spawn_blocking(move || {
@@ -420,7 +420,7 @@ async fn run_import<R: Runtime>(
         audio_samples.len()
     );
 
-    emit_progress(&app, "vad", 25, "Detecting speech segments...");
+    emit_progress(&app, "vad", 25, "음성 구간을 찾는 중…");
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
@@ -442,7 +442,7 @@ async fn run_import<R: Runtime>(
                     "vad",
                     overall_progress,
                     &format!(
-                        "Detecting speech segments... {}% ({} found)",
+                        "음성 구간을 찾는 중… {}% ({}개 발견)",
                         vad_progress, segments_found
                     ),
                 );
@@ -506,7 +506,7 @@ async fn run_import<R: Runtime>(
         return Err(anyhow!("Import cancelled"));
     }
 
-    emit_progress(&app, "transcribing", 30, "Loading transcription engine...");
+    emit_progress(&app, "transcribing", 30, "전사 모델을 불러오는 중…");
 
     // Initialize the appropriate engine
     let whisper_engine = if !use_parakeet && total_segments > 0 {
@@ -562,7 +562,7 @@ async fn run_import<R: Runtime>(
             "transcribing",
             progress,
             &format!(
-                "Transcribing segment {} of {} ({:.1}s)...",
+                "음성 구간 {}/{} 전사 중… ({:.1}초)",
                 i + 1,
                 processable_count,
                 segment_duration_sec
@@ -628,7 +628,7 @@ async fn run_import<R: Runtime>(
         return Err(anyhow!("Import cancelled"));
     }
 
-    emit_progress(&app, "saving", 85, "Creating meeting...");
+    emit_progress(&app, "saving", 85, "회의를 저장하는 중…");
 
     // Create transcript segments
     let segments = create_transcript_segments(&all_transcripts);
@@ -647,7 +647,7 @@ async fn run_import<R: Runtime>(
     .await?;
 
     // Write transcripts.json and metadata.json to the meeting folder
-    emit_progress(&app, "saving", 90, "Writing transcript files...");
+    emit_progress(&app, "saving", 90, "전사 파일을 저장하는 중…");
 
     if let Err(e) = write_transcripts_json(&meeting_folder, &segments) {
         warn!("Failed to write transcripts.json: {}", e);
@@ -664,7 +664,7 @@ async fn run_import<R: Runtime>(
         warn!("Failed to write metadata.json: {}", e);
     }
 
-    emit_progress(&app, "complete", 100, "Import complete");
+    emit_progress(&app, "complete", 100, "오디오 가져오기를 완료했습니다.");
 
     Ok(ImportResult {
         meeting_id,
@@ -705,14 +705,15 @@ async fn create_meeting_with_transcripts(
 
     // Insert meeting
     sqlx::query(
-        "INSERT INTO meetings (id, title, created_at, updated_at, folder_path)
-         VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO meetings (id, title, created_at, updated_at, folder_path, transcript_ready)
+         VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(&meeting_id)
     .bind(title)
     .bind(now)
     .bind(now)
     .bind(&folder_path)
+    .bind(!segments.is_empty())
     .execute(&mut *tx)
     .await
     .map_err(|e| anyhow!("Failed to create meeting: {}", e))?;
@@ -977,6 +978,7 @@ pub async fn start_import_audio_command<R: Runtime>(
 
     // Spawn import in background
     tauri::async_runtime::spawn(async move {
+        let language = language.or_else(|| Some("ko".to_string()));
         let result = start_import(app, source_path, title, language, model, provider).await;
 
         if let Err(e) = result {

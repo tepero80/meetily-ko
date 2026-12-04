@@ -1,3 +1,5 @@
+import { koreanLanguageName } from './korean-display';
+
 export interface LanguageOption {
   code: string;
   label: string;
@@ -61,5 +63,6 @@ export function normaliseLanguageCode(raw: string | null | undefined): string | 
 }
 
 export function labelForCode(code: string): string {
-  return LANGUAGE_OPTIONS.find((l) => l.code === code)?.label ?? code;
+  const language = LANGUAGE_OPTIONS.find((option) => option.code === code);
+  return language ? koreanLanguageName(language.code, language.label) : code;
 }

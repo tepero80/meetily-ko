@@ -27,6 +27,7 @@ interface SummaryPanelProps {
     id: string;
     title: string;
     created_at: string;
+    transcript_ready: boolean;
   };
   meetingTitle: string;
   isSummaryDirty: boolean;
@@ -220,7 +221,7 @@ export function SummaryPanel({
           variant="outline"
           size="sm"
           title={`Summary language: ${effectiveLangLabel}${isLocalFallbackLanguage ? ' (saved on this device)' : ''}`}
-          aria-label="Set summary language"
+          aria-label="회의록 언어 선택"
         >
           <Languages size={18} />
           <span className="hidden @[40rem]:inline">{effectiveLangLabel}</span>
@@ -259,6 +260,7 @@ export function SummaryPanel({
               selectedTemplate={selectedTemplate}
               onTemplateSelect={onTemplateSelect}
               hasTranscripts={transcripts.length > 0}
+              transcriptReady={meeting.transcript_ready}
               hasSummary={hasSummary}
               isModelConfigLoading={isModelConfigLoading}
               onOpenModelSettings={onOpenModelSettings}
@@ -283,13 +285,14 @@ export function SummaryPanel({
         <div className="flex items-center justify-center flex-1">
           <div className="text-center">
             <div className="inline-block animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500 mb-4"></div>
-            <p className="text-gray-600">Generating AI Summary...</p>
+            <p className="text-gray-600">회의록을 작성하는 중…</p>
           </div>
         </div>
       ) : !hasSummary ? (
         <EmptyStateSummary
           onGenerate={() => onGenerateSummary(customPrompt)}
           hasModel={modelConfig.provider !== null && modelConfig.model !== null}
+          transcriptReady={meeting.transcript_ready}
           isGenerating={isSummaryLoading}
           error={summaryError}
         />
@@ -305,6 +308,7 @@ export function SummaryPanel({
               status={summaryStatus}
               error={summaryError}
               onRegenerateSummary={() => {
+                if (!meeting.transcript_ready) return;
                 Analytics.trackButtonClick('regenerate_summary', 'meeting_details');
                 onRegenerateSummary();
               }}

@@ -36,7 +36,9 @@ mock.module('../../src/lib/summary-language-preferences', () => ({
   detectAndCacheSummaryLanguage: async () => ({ language: 'en' }),
   readMeetingSummaryLanguage: async () => ({ language: 'en', storage: 'metadata' }),
 }));
-const metadata = (id: string) => ({ id, title: id, created_at: '2026-09-01', updated_at: '2026-09-01' });
+const metadata = (id: string, transcriptReady = true) => ({
+  id, title: id, created_at: '2026-09-01', updated_at: '2026-09-01', transcript_ready: transcriptReady,
+});
 let readMetadata: (id: string) => Promise<unknown>;
 let readTranscripts: (id: string) => Promise<unknown>;
 const transcriptPage = {
@@ -126,6 +128,18 @@ function deferMetadata() {
 }
 
 describe('meeting route transcript refresh', () => {
+  test('regeneration stays blocked until refreshed meeting metadata reports a saved transcript', async () => {
+    readMetadata = async id => metadata(id, false);
+    await show();
+    await act(async () => summaryState.handleRegenerateSummary());
+    const starts = () => invoke.mock.calls.filter(([command]) => command === 'api_process_transcript');
+    expect(starts()).toHaveLength(0);
+
+    readMetadata = async id => metadata(id, true);
+    await act(async () => refresh());
+    await act(async () => summaryState.handleRegenerateSummary());
+    expect(starts()).toHaveLength(1);
+  });
   test('navigation waits for the new meeting first transcript page before mounting its view', async () => {
     await show();
     await complete('Summary A', 'attempt-a');

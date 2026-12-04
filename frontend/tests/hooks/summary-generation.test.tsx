@@ -31,7 +31,7 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   if (command === 'api_get_summary') return getSummary(args!.meetingId as string);
   if (command === 'api_get_meeting_transcripts') return { transcripts: [{ text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1 };
   if (command === 'get_ollama_models') return [{ name: 'test' }];
-  if (command === 'api_process_transcript') return startProcess();
+  if (command === 'api_process_transcript' || command === 'api_generate_codex_summary') return startProcess();
   if (command === 'api_cancel_summary') return { cancelled: true };
   throw new Error(`Unexpected command: ${command}`);
 });
@@ -49,15 +49,16 @@ const response = (overrides: Partial<SummaryProcessResponse> = {}): SummaryProce
   data: null, error: null, meetingName: 'Meeting A', ...overrides,
 });
 let configuredModel = 'test';
+let configuredProvider: 'ollama' | 'codex-cli' = 'ollama';
 let state: ReturnType<typeof useSummaryGeneration>;
-function Status({ initialSummary, meetingId = 'meeting-a' }: {
-  initialSummary: SummaryProcessResponse; meetingId?: string;
+function Status({ initialSummary, meetingId = 'meeting-a', transcriptReady = true }: {
+  initialSummary: SummaryProcessResponse; meetingId?: string; transcriptReady?: boolean;
 }) {
   const [summary, setAiSummary] = useState<MeetingSummary | null>(() => parseSummaryContent(initialSummary.data));
   const [title, updateMeetingTitle] = useState('Original title');
   state = useSummaryGeneration({
-    meeting: { id: meetingId, created_at: '2026-09-01T00:00:00Z' },
-    transcripts: [], modelConfig: { provider: 'ollama', model: configuredModel, whisperModel: 'base' },
+    meeting: { id: meetingId, created_at: '2026-09-01T00:00:00Z', transcript_ready: transcriptReady },
+    transcripts: [], modelConfig: { provider: configuredProvider, model: configuredModel, whisperModel: 'base' },
     isModelConfigLoading: false, selectedTemplate: 'daily_standup',
     setAiSummary, updateMeetingTitle, initialSummary,
   });
@@ -77,6 +78,7 @@ beforeEach(() => {
   });
   renderer = undefined as unknown as ReactTestRenderer;
   configuredModel = 'test';
+  configuredProvider = 'ollama';
   timers.clear(); notify.mockClear(); trackCompletion.mockClear(); invoke.mockClear();
   getSummary = async () => response();
   startProcess = async () => ({ process_id: 'attempt-a' });
@@ -92,9 +94,9 @@ afterEach(async () => {
   if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
   else Reflect.deleteProperty(globalThis, 'document');
 });
-async function show(initialSummary: SummaryProcessResponse | null, meetingId = 'meeting-a') {
+async function show(initialSummary: SummaryProcessResponse | null, meetingId = 'meeting-a', transcriptReady = true) {
   await act(async () => {
-    const view = <SidebarProvider>{initialSummary && <Status key={meetingId} initialSummary={initialSummary} meetingId={meetingId} />}</SidebarProvider>;
+    const view = <SidebarProvider>{initialSummary && <Status key={meetingId} initialSummary={initialSummary} meetingId={meetingId} transcriptReady={transcriptReady} />}</SidebarProvider>;
     if (renderer) renderer.update(view); else renderer = create(view);
   });
 }
@@ -104,6 +106,38 @@ async function tick() {
 }
 
 describe('summary state restored when returning to a meeting', () => {
+  test.each(['codex-cli', 'ollama'] as const)('blocks all %s starts while the transcript is unfinished', async (provider) => {
+    configuredProvider = provider;
+    await show(response({ status: 'idle', start: null }), 'meeting-a', false);
+
+    await act(async () => {
+      await state.handleGenerateSummary();
+      await state.handleGenerateSummary('', false);
+      await state.handleRegenerateSummary();
+    });
+
+    expect(invoke.mock.calls.filter(([command]) =>
+      ['api_generate_codex_summary', 'api_process_transcript', 'api_get_meeting_transcripts'].includes(command),
+    )).toHaveLength(0);
+  });
+
+  test('Codex requires a manual request, coalesces overlapping starts and restores saved Korean notes', async () => {
+    configuredProvider = 'codex-cli';
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary('', false));
+    const codexCalls = () => invoke.mock.calls.filter(([command]) => command === 'api_generate_codex_summary');
+    expect(codexCalls()).toHaveLength(0);
+    await act(async () => {
+      await Promise.all([state.handleGenerateSummary(), state.handleGenerateSummary()]);
+    });
+    expect(codexCalls()).toHaveLength(1);
+    expect(codexCalls()[0]?.[1]).toMatchObject({ meetingId: 'meeting-a', requestId: expect.any(String) });
+    expect(invoke.mock.calls.some(([command]) => command === 'api_process_transcript')).toBe(false);
+    await show(null);
+    await show(response({ status: 'completed', data: { markdown: '한국어 회의록' } }));
+    expect(text()).toContain('한국어 회의록');
+    expect(codexCalls()).toHaveLength(1);
+  });
   test('repeated recovery read failures end regeneration and retain visible notes', async () => {
     await show(response({ data: { markdown: 'Previous summary' } }));
     getSummary = async () => { throw new Error('Database unavailable'); };
@@ -160,6 +194,8 @@ describe('summary state restored when returning to a meeting', () => {
     expect(text()).toContain('completed');
     expect(text()).toContain('Finished summary');
     expect(text()).toContain('New title');
+    expect(notify).toHaveBeenCalledWith('회의록 작성을 완료했습니다', expect.objectContaining({ duration: 4000 }));
+    expect(state.getSummaryStatusMessage('completed')).toBe('회의록 작성 완료');
     expect(timers.size).toBe(0);
   });
 
@@ -221,6 +257,10 @@ describe('summary state restored when returning to a meeting', () => {
     await show(response());
     await act(async () => state.handleStopGeneration());
     expect(invoke.mock.calls).toContainEqual(['api_cancel_summary', { meetingId: 'meeting-a', processId: 'attempt-a' }]);
+    expect(notify).toHaveBeenCalledWith('회의록 작성을 중지했습니다', {
+      description: '언제든지 새 회의록을 작성할 수 있습니다.',
+      duration: 3000,
+    });
     expect(state.summaryStatus).toBe('idle');
     expect(timers.size).toBe(0);
   });

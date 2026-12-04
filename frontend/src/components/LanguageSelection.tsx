@@ -3,6 +3,7 @@ import { Globe } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
+import { koreanLanguageName } from '@/lib/korean-display';
 
 export interface Language {
   code: string;
@@ -11,8 +12,8 @@ export interface Language {
 
 // ISO 639-1 language codes supported by Whisper
 const LANGUAGES: Language[] = [
-  { code: 'auto', name: 'Auto Detect (Original Language)' },
-  { code: 'auto-translate', name: 'Auto Detect (Translate to English)' },
+  { code: 'auto', name: '언어 자동 감지' },
+  { code: 'auto-translate', name: '언어 자동 감지 후 영어로 번역' },
   { code: 'en', name: 'English' },
   { code: 'zh', name: 'Chinese' },
   { code: 'de', name: 'German' },
@@ -154,13 +155,13 @@ export function LanguageSelection({
       });
 
       // Show success toast
-      const languageName = selectedLang?.name || languageCode;
-      toast.success("Language preference saved", {
+      const languageName = koreanLanguageName(languageCode, selectedLang?.name || languageCode);
+      toast.success("언어 설정을 저장했습니다", {
         description: `Transcription language set to ${languageName}`
       });
     } catch (error) {
       console.error('Failed to save language preference:', error);
-      toast.error("Failed to save language preference", {
+      toast.error("언어 설정을 저장하지 못했습니다", {
         description: error instanceof Error ? error.message : String(error)
       });
     } finally {
@@ -169,16 +170,19 @@ export function LanguageSelection({
   };
 
   // Find the selected language name for display
-  const selectedLanguageName = LANGUAGES.find(
+  const detectedLanguageName = LANGUAGES.find(
     lang => lang.code === selectedLanguage
-  )?.name || 'Auto Detect (Original Language)';
+  )?.name;
+  const selectedLanguageName = koreanLanguageName(
+    selectedLanguage || 'auto', detectedLanguageName || selectedLanguage || '언어 자동 감지',
+  );
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Globe className="h-4 w-4 text-gray-600" />
-          <h4 className="text-sm font-medium text-gray-900">Transcription Language</h4>
+          <h4 className="text-sm font-medium text-gray-900">전사 언어</h4>
         </div>
       </div>
 
@@ -191,7 +195,7 @@ export function LanguageSelection({
         >
           {availableLanguages.map((language) => (
             <option key={language.code} value={language.code}>
-              {language.name}
+              {koreanLanguageName(language.code, language.name)}
               {language.code !== 'auto' && language.code !== 'auto-translate' && ` (${language.code})`}
             </option>
           ))}
@@ -200,31 +204,31 @@ export function LanguageSelection({
         {/* Parakeet language limitation warning */}
         {isParakeet && (
           <div className="p-2 bg-amber-50 border border-amber-200 rounded text-amber-800">
-            <p className="font-medium">ℹ️ Parakeet Language Support</p>
-            <p className="mt-1 text-xs">Parakeet currently only supports automatic language detection. Manual language selection is not available. Use Whisper if you need to specify a particular language.</p>
+            <p className="font-medium">Parakeet 언어 지원</p>
+            <p className="mt-1 text-xs">Parakeet은 언어를 자동으로 감지합니다. 언어를 직접 지정하려면 Whisper를 선택하세요.</p>
           </div>
         )}
 
         {/* Info text */}
         <div className="text-xs space-y-2 pt-2">
           <p className="text-gray-600">
-            <strong>Current:</strong> {selectedLanguageName}
+            <strong>현재 선택</strong> {selectedLanguageName}
           </p>
           {selectedLanguage === 'auto' && (
             <div className="p-2 bg-yellow-50 border border-yellow-200 rounded text-yellow-800">
-              <p className="font-medium">⚠️ Auto Detect may produce incorrect results</p>
-              <p className="mt-1">For best accuracy, select your specific language (e.g., English, Spanish, etc.)</p>
+              <p className="font-medium">자동 감지 결과가 부정확할 수 있습니다.</p>
+              <p className="mt-1">전사 정확도를 높이려면 회의에서 사용하는 언어를 선택하세요.</p>
             </div>
           )}
           {selectedLanguage === 'auto-translate' && (
             <div className="p-2 bg-blue-50 border border-blue-200 rounded text-blue-800">
-              <p className="font-medium">🌐 Translation Mode Active</p>
-              <p className="mt-1">All audio will be automatically translated to English. Best for multilingual meetings where you need English output.</p>
+              <p className="font-medium">영어 번역 모드</p>
+              <p className="mt-1">녹음한 내용을 영어로 번역합니다. 여러 언어가 섞인 회의에서 영어 결과가 필요할 때 선택하세요.</p>
             </div>
           )}
           {selectedLanguage !== 'auto' && selectedLanguage !== 'auto-translate' && (
             <p className="text-gray-600">
-              Transcription will be optimized for <strong>{selectedLanguageName}</strong>
+              전사 언어 <strong>{selectedLanguageName}</strong>
             </p>
           )}
         </div>

@@ -15,8 +15,10 @@ impl TranscriptsRepository {
         meeting_title: &str,
         transcripts: &[TranscriptSegment],
         folder_path: Option<String>,
+        transcript_ready: bool,
+        finalized_meeting_id: Option<String>,
     ) -> Result<String, SqlxError> {
-        let meeting_id = format!("meeting-{}", Uuid::new_v4());
+        let meeting_id = finalized_meeting_id.unwrap_or_else(|| format!("meeting-{}", Uuid::new_v4()));
 
         let mut conn = pool.acquire().await?;
         let mut transaction = conn.begin().await?;
@@ -25,20 +27,30 @@ impl TranscriptsRepository {
 
         // 1. Create the new meeting
         let result = sqlx::query(
-            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path, transcript_ready)
+             VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
         )
         .bind(&meeting_id)
         .bind(meeting_title)
         .bind(now)
         .bind(now)
         .bind(&folder_path)
+        .bind(transcript_ready && transcripts.iter().any(|segment| !segment.text.trim().is_empty()))
         .execute(&mut *transaction)
         .await;
 
-        if let Err(e) = result {
-            error!("Failed to create meeting with id: {}", meeting_id);
-            transaction.rollback().await?;
-            return Err(e);
+        match result {
+            Ok(result) if result.rows_affected() == 0 => {
+                // Stop can be reported through more than one UI entry point.
+                transaction.commit().await?;
+                return Ok(meeting_id);
+            }
+            Ok(_) => {}
+            Err(e) => {
+                error!("Failed to create meeting with id: {}", meeting_id);
+                transaction.rollback().await?;
+                return Err(e);
+            }
         }
 
         info!("Successfully created meeting with id: {}", meeting_id);
@@ -138,6 +150,73 @@ impl TranscriptsRepository {
                 context
             }
             None => transcript.chars().take(200).collect(), // Fallback to the start of the transcript
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn segment(text: &str) -> TranscriptSegment {
+        TranscriptSegment {
+            id: "segment".into(),
+            text: text.into(),
+            timestamp: "00:00:01".into(),
+            audio_start_time: Some(1.0),
+            audio_end_time: Some(2.0),
+            duration: Some(1.0),
+        }
+    }
+
+    #[tokio::test]
+    async fn finalization_commit_is_idempotent_and_requires_an_actual_transcript() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let finalization = Some("meeting-native-finalization".to_string());
+
+        for _ in 0..2 {
+            TranscriptsRepository::save_transcript(
+                &pool,
+                "Meeting",
+                &[segment("첫 발화"), segment("마지막 발화")],
+                None,
+                true,
+                finalization.clone(),
+            )
+            .await
+            .unwrap();
+        }
+
+        let stored: (bool, i64) = sqlx::query_as(
+            "SELECT m.transcript_ready, COUNT(t.id)
+             FROM meetings m JOIN transcripts t ON t.meeting_id = m.id WHERE m.id = ?",
+        )
+        .bind(finalization.unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, (true, 2));
+
+        for (text, worker_complete) in [("부분 전사", false), ("  ", true)] {
+            let id = TranscriptsRepository::save_transcript(
+                &pool,
+                "Incomplete",
+                &[segment(text)],
+                None,
+                worker_complete,
+                None,
+            )
+            .await
+            .unwrap();
+
+            let ready: bool = sqlx::query_scalar("SELECT transcript_ready FROM meetings WHERE id = ?")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert!(!ready);
         }
     }
 }

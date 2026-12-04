@@ -77,11 +77,12 @@ test('owner completion waits for the native stop and preserves errors', async ()
   }
 });
 
-for (const message of [
-  'Your saved audio selection needs updating. Choose a device in Recording Settings.',
-  'Your saved microphone selection needs updating. Choose a device in Recording Settings.',
-  'Your saved system-audio selection needs updating. Choose a device in Recording Settings.',
+for (const [selection, device] of [
+  ['audio', '오디오 장치'],
+  ['microphone', '마이크'],
+  ['system-audio', '시스템 오디오'],
 ]) {
+  const message = `Your saved ${selection} selection needs updating. Choose a device in Recording Settings.`;
   test(`Start preserves migration repair guidance: ${message}`, async () => {
     await act(async () => {
       renderer = create(<RecordingControls isRecording={false} barHeights={[]} onRecordingStop={() => {}}
@@ -89,7 +90,7 @@ for (const message of [
         isRecordingDisabled={false} isParentProcessing={false} />);
     });
     await act(async () => { renderer!.root.findAllByType('button')[0].props.onClick(); });
-    expect(JSON.stringify(renderer!.toJSON())).toContain(message);
+    expect(JSON.stringify(renderer!.toJSON())).toContain(`저장된 ${device} 설정을 사용할 수 없습니다. 녹음 설정에서 장치를 다시 선택하세요.`);
   });
 }
 
@@ -104,7 +105,7 @@ test('global stopping keeps the processing indicator after a losing Stop', async
   await act(async () => { renderer!.root.findAllByType('button')[1].props.onClick(); });
   globalStopping = true;
   await act(async () => { renderer!.update(<RecordingControls {...props} />); });
-  expect(JSON.stringify(renderer!.toJSON())).toContain('Processing recording...');
+  expect(renderer!.root.findByProps({ role: 'status', 'aria-busy': 'true' })).toBeDefined();
   expect(postprocess).not.toHaveBeenCalled();
   globalStopping = false;
 });

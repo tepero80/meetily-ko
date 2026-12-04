@@ -12,8 +12,12 @@ interface OnboardingFlowProps {
 }
 
 export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
-  const { currentStep } = useOnboarding();
+  const { currentStep, completed } = useOnboarding();
   const [isMac, setIsMac] = React.useState(false);
+
+  useEffect(() => {
+    if (completed) onComplete();
+  }, [completed, onComplete]);
 
   useEffect(() => {
     // Check if running on macOS

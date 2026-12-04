@@ -5,7 +5,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Loader2, FolderOpen, Database, CheckCircle2, XCircle } from 'lucide-react';
-import { HomebrewDatabaseDetector } from './HomebrewDatabaseDetector';
 
 interface LegacyDatabaseImportProps {
   isOpen: boolean;
@@ -17,11 +16,13 @@ type ImportState = 'idle' | 'selecting' | 'detecting' | 'importing' | 'success' 
 export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImportProps) {
   const [importState, setImportState] = useState<ImportState>('idle');
   const [detectedPath, setDetectedPath] = useState<string | null>(null);
+  const [recordingsRoot, setRecordingsRoot] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>('');
 
   const handleBrowse = async () => {
     try {
       setImportState('selecting');
+      setErrorMessage('');
 
       // Open file picker
       const selectedPath = await invoke<string | null>('select_legacy_database_path');
@@ -42,16 +43,30 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
         setDetectedPath(dbPath);
         setImportState('idle');
       } else {
-        setErrorMessage('No database found at selected location. Please select the Meetily folder, backend folder, or the database file directly.');
+        setErrorMessage('데이터베이스를 찾지 못했습니다. 이전 Meetily의 meeting_minutes.sqlite 복사본을 선택하세요.');
         setDetectedPath(null);
         setImportState('error');
         setTimeout(() => setImportState('idle'), 3000);
       }
     } catch (error) {
       console.error('Error browsing for database:', error);
-      setErrorMessage(String(error));
+      setErrorMessage('데이터베이스를 찾지 못했습니다. 파일 접근 권한을 확인하세요.');
       setImportState('error');
       setTimeout(() => setImportState('idle'), 3000);
+    }
+  };
+
+  const handleBrowseRecordings = async () => {
+    setErrorMessage('');
+    setImportState('selecting');
+    try {
+      const path = await invoke<string | null>('select_legacy_database_path', { recordings: true });
+      if (path) setRecordingsRoot(path);
+      setImportState('idle');
+    } catch (error) {
+      console.error('Error selecting recordings folder:', error);
+      setErrorMessage('녹음 폴더를 선택하지 못했습니다. 접근 권한을 확인하세요.');
+      setImportState('error');
     }
   };
 
@@ -63,21 +78,18 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
 
       await invoke('import_and_initialize_database', {
         legacyDbPath: detectedPath,
+        recordingsRoot,
       });
 
       setImportState('success');
-      toast.success('Database imported successfully! Reloading...');
+      toast.success('데이터베이스를 가져왔습니다. 앱을 다시 여는 중…');
 
       // Wait 1 second for user to see success, then reload window to refresh all data
-      setTimeout(() => {
-        window.location.reload();
-      }, 1000);
+      onComplete();
     } catch (error) {
       console.error('Error importing database:', error);
-      setErrorMessage(String(error));
+      setErrorMessage(typeof error === 'string' ? error : '가져오지 못했습니다. 파일과 녹음 폴더를 확인하세요.');
       setImportState('error');
-      toast.error(`Import failed: ${error}`);
-      setTimeout(() => setImportState('idle'), 3000);
     }
   };
 
@@ -88,54 +100,35 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
       await invoke('initialize_fresh_database');
 
       setImportState('success');
-      toast.success('Database initialized successfully! Starting app...');
+      toast.success('데이터베이스 준비가 끝났습니다. 앱을 여는 중…');
 
       // Wait 1 second for user to see success, then reload window to start fresh
-      setTimeout(() => {
-        window.location.reload();
-      }, 1000);
+      onComplete();
     } catch (error) {
       console.error('Error initializing database:', error);
-      setErrorMessage(String(error));
+      setErrorMessage('데이터베이스를 초기화하지 못했습니다. 저장 공간과 접근 권한을 확인하세요.');
       setImportState('error');
-      toast.error(`Initialization failed: ${error}`);
-      setTimeout(() => setImportState('idle'), 3000);
     }
   };
 
-  const isLoading = ['selecting', 'detecting', 'importing'].includes(importState);
-  const canImport = detectedPath && importState === 'idle';
-
-  const handleHomebrewImportSuccess = () => {
-    // The HomebrewDatabaseDetector handles the reload itself
-    onComplete();
-  };
-
-  const handleHomebrewDecline = () => {
-    // User declined homebrew import, they can continue with manual browse
-  };
+  const isLoading = ['selecting', 'detecting', 'importing', 'success'].includes(importState);
+  const canImport = detectedPath && !isLoading;
 
   return (
     <Dialog open={isOpen} onOpenChange={() => {}}>
       <DialogContent className="sm:max-w-[600px]" onPointerDownOutside={(e) => e.preventDefault()}>
         <DialogHeader>
-          <DialogTitle className="text-2xl">Welcome to Meetily!</DialogTitle>
+          <DialogTitle className="text-2xl">Meetily에 오신 것을 환영합니다</DialogTitle>
           <DialogDescription className="text-base pt-2">
-            Do you have data from a previous Meetily installation?
+            이전 Meetily 데이터가 있습니까?
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-6 py-4">
-          {/* Homebrew Database Auto-Detection */}
-          <HomebrewDatabaseDetector 
-            onImportSuccess={handleHomebrewImportSuccess}
-            onDecline={handleHomebrewDecline}
-          />
-
           {/* Browse Section */}
           <div className="space-y-3">
             <p className="text-sm text-gray-600">
-              Select your previous Meetily folder, backend directory, or database file:
+              이전 Meetily를 종료한 뒤 만든 데이터베이스 복사본을 선택하세요. 녹음이 따로 있으면 녹음 폴더도 지정하세요.
             </p>
 
             <button
@@ -146,15 +139,22 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
               {importState === 'selecting' || importState === 'detecting' ? (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin" />
-                  <span>{importState === 'selecting' ? 'Selecting...' : 'Detecting database...'}</span>
+                  <span>{importState === 'selecting' ? '경로를 선택하는 중…' : '데이터베이스를 찾는 중…'}</span>
                 </>
               ) : (
                 <>
                   <FolderOpen className="h-5 w-5" />
-                  <span>Browse for Database</span>
+                  <span>데이터베이스 찾아보기</span>
                 </>
               )}
             </button>
+            {detectedPath?.toLowerCase().endsWith('.sqlite') && (
+              <button type="button" onClick={handleBrowseRecordings} disabled={isLoading}
+                className="w-full rounded-lg border px-4 py-3 text-left disabled:opacity-50">
+                <span>녹음 폴더 선택</span>
+                {recordingsRoot && <span className="block break-all text-xs">{recordingsRoot}</span>}
+              </button>
+            )}
           </div>
 
           {/* Detection Result */}
@@ -163,7 +163,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
               <div className="flex items-start gap-2">
                 <CheckCircle2 className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-green-800">Database found!</p>
+                  <p className="text-sm font-medium text-green-800">데이터베이스를 찾았습니다.</p>
                   <p className="text-xs text-green-700 mt-1 break-all">{detectedPath}</p>
                 </div>
               </div>
@@ -192,17 +192,17 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
               {importState === 'importing' ? (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin" />
-                  <span>Importing...</span>
+                  <span>가져오는 중…</span>
                 </>
               ) : importState === 'success' ? (
                 <>
                   <CheckCircle2 className="h-5 w-5" />
-                  <span>Success!</span>
+                  <span>완료했습니다</span>
                 </>
               ) : (
                 <>
                   <Database className="h-5 w-5" />
-                  <span>Import Database</span>
+                  <span>데이터베이스 가져오기</span>
                 </>
               )}
             </button>
@@ -212,7 +212,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
                 <div className="w-full border-t border-gray-300"></div>
               </div>
               <div className="relative flex justify-center text-sm">
-                <span className="px-2 bg-white text-gray-500">or</span>
+                <span className="px-2 bg-white text-gray-500">또는</span>
               </div>
             </div>
 
@@ -221,7 +221,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
               disabled={isLoading}
               className="w-full px-4 py-3 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 disabled:bg-gray-100 disabled:cursor-not-allowed transition-colors"
             >
-              Start Fresh (No Import)
+              새로 시작
             </button>
           </div>
         </div>

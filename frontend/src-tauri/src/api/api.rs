@@ -144,6 +144,7 @@ pub struct MeetingTranscript {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MeetingMetadata {
     pub id: String,
+    pub transcript_ready: bool,
     pub title: String,
     pub created_at: String,
     pub updated_at: String,
@@ -659,8 +660,8 @@ pub async fn api_get_transcript_config<R: Runtime>(
         Ok(None) => {
             log_info!("No transcript config found, returning default.");
             Ok(Some(TranscriptConfig {
-                provider: "parakeet".to_string(),
-                model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
+                provider: "localWhisper".to_string(),
+                model: crate::config::DEFAULT_WHISPER_MODEL.to_string(),
                 api_key: None,
             }))
         }
@@ -850,6 +851,7 @@ pub async fn api_get_meeting_metadata<R: Runtime>(
             log_info!("Successfully retrieved meeting metadata {}", meeting_id);
             Ok(MeetingMetadata {
                 id: meeting.id,
+                transcript_ready: meeting.transcript_ready,
                 title: meeting.title,
                 created_at: meeting.created_at.0.to_rfc3339(),
                 updated_at: meeting.updated_at.0.to_rfc3339(),
@@ -959,6 +961,7 @@ pub async fn api_save_transcript<R: Runtime>(
     meeting_title: String,
     transcripts: Vec<serde_json::Value>,
     folder_path: Option<String>,
+    recording_finalization: Option<bool>,
     auth_token: Option<String>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
@@ -968,15 +971,38 @@ pub async fn api_save_transcript<R: Runtime>(
         auth_token.is_some()
     );
 
-    // Convert serde_json::Value to TranscriptSegment
-    let transcripts_to_save: Vec<TranscriptSegment> = transcripts
-        .into_iter()
-        .map(serde_json::from_value)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| {
-            log_error!("Failed to parse transcript segments: {}", e);
-            format!("Invalid transcript data format: {}. Please check the data structure.", e)
-        })?;
+    let (transcripts_to_save, folder_path, meeting_title, complete, finalized_meeting_id) =
+        if recording_finalization == Some(true) {
+            let finalized = crate::audio::recording_commands::finalized_transcript(folder_path.as_deref())
+                .ok_or("녹음의 마지막 전사 상태를 확인하지 못했습니다. 복구 메뉴에서 전사를 복구하세요.")?;
+            let segments = finalized.segments.into_iter().map(|segment| TranscriptSegment {
+                id: segment.id,
+                text: segment.text,
+                timestamp: segment.display_time,
+                audio_start_time: Some(segment.audio_start_time),
+                audio_end_time: Some(segment.audio_end_time),
+                duration: Some(segment.duration),
+            }).collect::<Vec<_>>();
+            (
+                segments,
+                finalized.folder_path,
+                finalized.meeting_name.unwrap_or(meeting_title),
+                finalized.complete,
+                Some(finalized.meeting_id),
+            )
+        } else {
+            let segments = transcripts.into_iter()
+                .map(serde_json::from_value)
+                .collect::<Result<Vec<TranscriptSegment>, _>>()
+                .map_err(|e| {
+                    log_error!("Failed to parse transcript segments: {}", e);
+                    "전사 형식을 읽을 수 없습니다.".to_string()
+                })?;
+            // Recovery has no confirmed native end marker. Keep the text visible
+            // and let a successful re-transcription mark it complete.
+            (segments, folder_path, meeting_title, false, None)
+        };
+    let ready = complete && transcripts_to_save.iter().any(|segment| !segment.text.trim().is_empty());
 
 
     let pool = state.db_manager.pool();
@@ -987,6 +1013,8 @@ pub async fn api_save_transcript<R: Runtime>(
         &meeting_title,
         &transcripts_to_save,
         folder_path,
+        ready,
+        finalized_meeting_id,
     )
     .await
     {
@@ -998,7 +1026,9 @@ pub async fn api_save_transcript<R: Runtime>(
             Ok(serde_json::json!({
                 "status": "success",
                 "message": "Transcript saved successfully",
-                "meeting_id": meeting_id
+                "meeting_id": meeting_id,
+                "transcript_ready": ready,
+                "transcript_count": transcripts_to_save.len()
             }))
         }
         Err(e) => {
@@ -1021,7 +1051,7 @@ pub async fn open_meeting_folder<R: Runtime>(
 
     // Get meeting with folder_path
     let meeting: Option<MeetingModel> = sqlx::query_as(
-        "SELECT id, title, created_at, updated_at, folder_path FROM meetings WHERE id = ?",
+        "SELECT id, title, created_at, updated_at, folder_path, transcript_ready FROM meetings WHERE id = ?",
     )
     .bind(&meeting_id)
     .fetch_optional(pool)

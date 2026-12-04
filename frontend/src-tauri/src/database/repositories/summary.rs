@@ -1,7 +1,7 @@
 use crate::database::models::SummaryProcess;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 use log::{error, info as log_info};
 
 pub struct SummaryProcessesRepository;
@@ -85,8 +85,8 @@ impl SummaryProcessesRepository {
         .await
     }
 
-    pub async fn create_or_reset_process(
-        pool: &SqlitePool,
+    pub async fn create_or_reset_process<'e>(
+        executor: impl SqliteExecutor<'e>,
         meeting_id: &str,
         started_at: DateTime<Utc>,
     ) -> Result<(), sqlx::Error> {
@@ -112,7 +112,7 @@ impl SummaryProcessesRepository {
         .bind(started_at)
         .bind(started_at)
         .bind(started_at)
-        .execute(pool)
+        .execute(executor)
         .await?;
         log_info!(
             "Backed up existing summary before regeneration for meeting_id: {}",

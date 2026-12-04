@@ -133,10 +133,27 @@ fn finalize_recording_start() {
 
 // Global recording manager and transcription task to keep them alive during recording
 static RECORDING_MANAGER: Mutex<Option<RecordingManager>> = Mutex::new(None);
-static TRANSCRIPTION_TASK: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static TRANSCRIPTION_TASK: Mutex<Option<JoinHandle<bool>>> = Mutex::new(None);
 
-// Listener ID for proper cleanup - prevents microphone from staying active after recording stops
-static TRANSCRIPT_LISTENER_ID: Mutex<Option<tauri::EventId>> = Mutex::new(None);
+#[derive(Clone)]
+pub(crate) struct FinalizedTranscript {
+    pub meeting_id: String,
+    pub folder_path: Option<String>,
+    pub meeting_name: Option<String>,
+    pub complete: bool,
+    pub segments: Vec<super::recording_saver::TranscriptSegment>,
+}
+
+static FINALIZED_TRANSCRIPT: Mutex<Option<FinalizedTranscript>> = Mutex::new(None);
+
+pub(crate) fn finalized_transcript(folder_path: Option<&str>) -> Option<FinalizedTranscript> {
+    let finalized = FINALIZED_TRANSCRIPT.lock().ok()?;
+    let recording = finalized.as_ref()?;
+    if folder_path.is_some() && recording.folder_path.as_deref() != folder_path {
+        return None;
+    }
+    Some(recording.clone())
+}
 
 const TRANSCRIPTION_RUNTIME_START_ERROR_CODE: &str =
     "TRANSCRIPTION_RUNTIME_INITIALIZATION_FAILED";
@@ -569,6 +586,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     // A background task will process device events (hot-swap) without frontend polling.
     let device_event_receiver = manager.take_device_event_receiver();
     let session = manager.get_state().clone();
+    let transcripts = manager.transcript_collector();
 
     // Store the manager globally to keep it alive
     {
@@ -586,45 +604,8 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     finalize_recording_start();
     drop(engine_lifecycle_guard);
 
-    // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
-    {
-        let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
-        *global_task = Some(task_handle);
-    }
-
-    // CRITICAL: Listen for transcript-update events and save to recording manager
-    // This enables transcript history persistence for page reload sync
-    // Store listener ID for cleanup during stop_recording to ensure microphone is released
-    {
-        use tauri::Listener;
-        let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
-            // Parse the transcript update from the event payload
-            if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
-                // Create structured transcript segment
-                let segment = crate::audio::recording_saver::TranscriptSegment {
-                    id: format!("seg_{}", update.sequence_id),
-                    text: update.text.clone(),
-                    audio_start_time: update.audio_start_time,
-                    audio_end_time: update.audio_end_time,
-                    duration: update.duration,
-                    display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
-                    confidence: update.confidence,
-                    sequence_id: update.sequence_id,
-                };
-
-                // Save to recording manager
-                if let Ok(manager_guard) = RECORDING_MANAGER.lock() {
-                    if let Some(manager) = manager_guard.as_ref() {
-                        manager.add_transcript_segment(segment);
-                    }
-                }
-            }
-        });
-        let mut global_listener = TRANSCRIPT_LISTENER_ID.lock().unwrap();
-        *global_listener = Some(listener_id);
-        info!("✅ Transcript-update event listener registered for history persistence");
-    }
+    let task = transcription::start_transcription_task(app.clone(), transcription_receiver, transcripts);
+    *TRANSCRIPTION_TASK.lock().unwrap() = Some(task);
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
@@ -783,6 +764,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     // A background task will process device events (hot-swap) without frontend polling.
     let device_event_receiver = manager.take_device_event_receiver();
     let session = manager.get_state().clone();
+    let transcripts = manager.transcript_collector();
 
     // Store the manager globally to keep it alive
     {
@@ -800,45 +782,8 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     finalize_recording_start();
     drop(engine_lifecycle_guard);
 
-    // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
-    {
-        let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
-        *global_task = Some(task_handle);
-    }
-
-    // CRITICAL: Listen for transcript-update events and save to recording manager
-    // This enables transcript history persistence for page reload sync
-    // Store listener ID for cleanup during stop_recording to ensure microphone is released
-    {
-        use tauri::Listener;
-        let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
-            // Parse the transcript update from the event payload
-            if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
-                // Create structured transcript segment
-                let segment = crate::audio::recording_saver::TranscriptSegment {
-                    id: format!("seg_{}", update.sequence_id),
-                    text: update.text.clone(),
-                    audio_start_time: update.audio_start_time,
-                    audio_end_time: update.audio_end_time,
-                    duration: update.duration,
-                    display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
-                    confidence: update.confidence,
-                    sequence_id: update.sequence_id,
-                };
-
-                // Save to recording manager
-                if let Ok(manager_guard) = RECORDING_MANAGER.lock() {
-                    if let Some(manager) = manager_guard.as_ref() {
-                        manager.add_transcript_segment(segment);
-                    }
-                }
-            }
-        });
-        let mut global_listener = TRANSCRIPT_LISTENER_ID.lock().unwrap();
-        *global_listener = Some(listener_id);
-        info!("✅ Transcript-update event listener registered for history persistence");
-    }
+    let task = transcription::start_transcription_task(app.clone(), transcription_receiver, transcripts);
+    *TRANSCRIPTION_TASK.lock().unwrap() = Some(task);
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
@@ -921,28 +866,12 @@ async fn stop_recording_for_session<R: Runtime>(
 
     let (stop_result, manager_for_cleanup) = stop_result;
 
-    match stop_result {
-        Ok(_) => {
-            info!("✅ Audio streams stopped successfully - no more chunks will be created");
-        }
-        Err(e) => {
-            error!("❌ Failed to stop audio streams: {}", e);
-            #[cfg(not(target_os = "linux"))]
-            return Err(format!("Failed to stop audio streams: {}", e));
-            #[cfg(target_os = "linux")]
-            let _ = app.emit("linux-audio-notice", serde_json::json!({"error": true,
-                "message": format!("Some queued audio could not be preserved: {}. Saving the available recording.", e)}));
-        }
-    }
-
-    // Step 1.5: Clean up transcript listener to release microphone
-    // Unlisten transcript-update event to prevent lingering references
-    {
-        use tauri::Listener;
-        if let Some(listener_id) = TRANSCRIPT_LISTENER_ID.lock().unwrap().take() {
-            app.unlisten(listener_id);
-            info!("✅ Transcript-update listener removed");
-        }
+    let capture_complete = stop_result.is_ok();
+    if let Err(e) = stop_result {
+        error!("Failed to drain audio streams: {}", e);
+        #[cfg(target_os = "linux")]
+        let _ = app.emit("linux-audio-notice", serde_json::json!({"error": true,
+            "message": "일부 오디오를 처리하지 못했습니다. 남은 녹음을 저장합니다."}));
     }
 
     // Step 2: Signal transcription workers to finish processing ALL queued chunks
@@ -961,7 +890,8 @@ async fn stop_recording_for_session<R: Runtime>(
         global_task.take()
     };
 
-    if let Some(task_handle) = transcription_task {
+    let mut transcription_complete = false;
+    if let Some(mut task_handle) = transcription_task {
         info!("⏳ Waiting for ALL transcription chunks to be processed (no timeout - preserving every chunk)");
 
         // Enhanced progress monitoring during shutdown
@@ -990,18 +920,14 @@ async fn stop_recording_for_session<R: Runtime>(
         // Wait up to 10 minutes for transcription completion to prevent indefinite hangs
         match tokio::time::timeout(
             tokio::time::Duration::from_secs(600), // 10 minutes max
-            task_handle
+            &mut task_handle
         ).await {
-            Ok(Ok(())) => {
-                info!("✅ ALL transcription chunks processed successfully - no data lost");
-            }
-            Ok(Err(e)) => {
-                warn!("⚠️ Transcription task completed with error: {:?}", e);
-                // Continue anyway - the worker may have processed most chunks
-            }
+            Ok(Ok(complete)) => transcription_complete = complete,
+            Ok(Err(e)) => warn!("Transcription task failed during shutdown: {e}"),
             Err(_) => {
-                warn!("⏱️ Transcription timeout (10 minutes) reached, continuing shutdown to prevent indefinite hang");
-                // Continue shutdown even on timeout - better to lose some chunks than hang forever
+                warn!("Transcription timed out; preserving the available segments");
+                task_handle.abort();
+                let _ = task_handle.await;
             }
         }
 
@@ -1214,6 +1140,12 @@ async fn stop_recording_for_session<R: Runtime>(
     );
 
     // Perform final cleanup with the manager if available
+    let mut final_segments = manager_for_cleanup
+        .as_ref()
+        .map(RecordingManager::get_transcript_segments)
+        .unwrap_or_default();
+    final_segments.sort_by_key(|segment| segment.sequence_id);
+
     let (meeting_folder, meeting_name) = if let Some(mut manager) = manager_for_cleanup {
         info!("🧹 Performing final cleanup and saving recording data");
 
@@ -1252,19 +1184,22 @@ async fn stop_recording_for_session<R: Runtime>(
     // Step 4.5: Prepare metadata for frontend (NO database save)
     // NOTE: We do NOT save to database here. The frontend will save after all transcripts are displayed.
     // This ensures the user sees all transcripts streaming in before the database save happens.
-    let (folder_path_str, meeting_name_str) = match (&meeting_folder, &meeting_name) {
-        (Some(path), Some(name)) => (
-            Some(path.to_string_lossy().to_string()),
-            Some(name.clone()),
-        ),
-        _ => (None, None),
-    };
+    let folder_path_str = meeting_folder.map(|path| path.to_string_lossy().into_owned());
+    let meeting_name_str = meeting_name;
 
     info!(
         "Preparing recording metadata for frontend save; folder_available={}, meeting_name_available={}",
         folder_path_str.is_some(),
         meeting_name_str.is_some()
     );
+
+    *FINALIZED_TRANSCRIPT.lock().unwrap() = Some(FinalizedTranscript {
+        meeting_id: format!("meeting-{}", uuid::Uuid::new_v4()),
+        folder_path: folder_path_str.clone(),
+        meeting_name: meeting_name_str.clone(),
+        complete: capture_complete && transcription_complete,
+        segments: final_segments,
+    });
 
     // Database save removed - frontend will handle this after receiving all transcripts
     info!("ℹ️ Skipping database save in Rust - frontend will save after all transcripts received");
@@ -1285,7 +1220,8 @@ async fn stop_recording_for_session<R: Runtime>(
         serde_json::json!({
             "message": "Recording stopped - frontend will save after all transcripts received",
             "folder_path": folder_path_str,
-            "meeting_name": meeting_name_str
+            "meeting_name": meeting_name_str,
+            "transcription_complete": capture_complete && transcription_complete
         }),
     )
     .map_err(|e| e.to_string())?;
@@ -1293,7 +1229,7 @@ async fn stop_recording_for_session<R: Runtime>(
     // Update tray menu to reflect stopped state
     crate::tray::update_tray_menu(&app);
 
-    info!("🎉 Recording stopped successfully with ZERO transcript chunks lost");
+    info!("Recording stopped; transcription_complete={}", capture_complete && transcription_complete);
     Ok(StopOutcome::Stopped)
 }
 

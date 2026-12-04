@@ -10,22 +10,22 @@ export function WelcomeStep() {
   const features = [
     {
       icon: Lock,
-      title: 'Your data never leaves your device',
+      title: '녹음과 전사를 내 컴퓨터에서 처리',
     },
     {
       icon: Sparkles,
-      title: 'Intelligent summaries & insights',
+      title: '회의 요약과 결정 사항 정리',
     },
     {
       icon: Cpu,
-      title: 'Works offline, no cloud required',
+      title: '인터넷 없이 음성 전사',
     },
   ];
 
   return (
     <OnboardingContainer
-      title="Welcome to Meetily"
-      description="Record. Transcribe. Summarize. All on your device."
+      title="Meetily에 오신 것을 환영합니다"
+      description="Whisper로 이 컴퓨터에서 전사합니다. 회의록은 기존 로그인 상태의 Codex CLI로 작성할 수 있습니다."
       step={1}
       hideProgress={true}
     >
@@ -56,9 +56,9 @@ export function WelcomeStep() {
             onClick={goNext}
             className="w-full h-11 bg-gray-900 hover:bg-gray-800 text-white"
           >
-            Get Started
+            시작하기
           </Button>
-          <p className="text-xs text-center text-gray-500">Takes less than 3 minutes</p>
+          <p className="text-xs text-center text-gray-500">모델 다운로드 시간은 인터넷 연결에 따라 달라집니다.</p>
         </div>
       </div>
     </OnboardingContainer>

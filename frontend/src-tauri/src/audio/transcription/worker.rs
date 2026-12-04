@@ -4,7 +4,7 @@
 
 use super::engine::TranscriptionEngine;
 use super::provider::TranscriptionError;
-use crate::audio::AudioChunk;
+use crate::audio::{recording_saver::{RecordingTranscriptCollector, TranscriptSegment}, AudioChunk};
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -181,7 +181,8 @@ pub struct TranscriptUpdate {
 pub fn start_transcription_task<R: Runtime>(
     app: AppHandle<R>,
     transcription_receiver: tokio::sync::mpsc::UnboundedReceiver<AudioChunk>,
-) -> tokio::task::JoinHandle<()> {
+    transcripts: RecordingTranscriptCollector,
+) -> tokio::task::JoinHandle<bool> {
     tokio::spawn(async move {
         info!("Starting transcription worker task");
 
@@ -195,7 +196,7 @@ pub fn start_transcription_task<R: Runtime>(
                     "actionable": true,
                     "phase": "active"
                 }));
-                return;
+                return false;
             }
         };
 
@@ -204,7 +205,7 @@ pub fn start_transcription_task<R: Runtime>(
         let work_receiver = Arc::new(tokio::sync::Mutex::new(work_receiver));
         let chunks_queued = Arc::new(AtomicU64::new(0));
         let chunks_completed = Arc::new(AtomicU64::new(0));
-        let mut worker_handles = Vec::new();
+        let mut workers = tokio::task::JoinSet::new();
 
         for worker_id in 0..NUM_WORKERS {
             let engine_clone = match &transcription_engine {
@@ -217,9 +218,11 @@ pub fn start_transcription_task<R: Runtime>(
             let chunks_completed_clone = chunks_completed.clone();
             let chunks_queued_clone = chunks_queued.clone();
 
-            worker_handles.push(tokio::spawn(async move {
+            let transcripts = transcripts.clone();
+            workers.spawn(async move {
                 let mut stats = WorkerLogStats::default();
                 let mut last_summary = Instant::now();
+                let mut complete = true;
 
                 while let Some(chunk) = {
                     let mut receiver = work_receiver_clone.lock().await;
@@ -237,6 +240,7 @@ pub fn start_transcription_task<R: Runtime>(
                     let processing_started = Instant::now();
 
                     if !engine_clone.is_model_loaded().await {
+                        complete = false;
                         stats.record_failure(WorkerFailureCategory::ModelNotLoaded);
                     } else {
                         match transcribe_chunk_with_provider(&engine_clone, chunk, &app_clone).await {
@@ -282,6 +286,27 @@ pub fn start_transcription_task<R: Runtime>(
                                         duration: chunk_duration,
                                     };
 
+                                    // Capture the authoritative segment before emitting a UI update.
+                                    // Renderer event delivery does not determine which text is saved.
+                                    let segment = TranscriptSegment {
+                                        id: format!("seg_{}", update.sequence_id),
+                                        text: update.text.clone(),
+                                        audio_start_time: update.audio_start_time,
+                                        audio_end_time: update.audio_end_time,
+                                        duration: update.duration,
+                                        display_time: update.timestamp.clone(),
+                                        confidence: update.confidence,
+                                        sequence_id: update.sequence_id,
+                                    };
+                                    let collector = transcripts.clone();
+                                    if !matches!(
+                                        tokio::task::spawn_blocking(move || collector.record(segment)).await,
+                                        Ok(Ok(()))
+                                    ) {
+                                        complete = false;
+                                        error!("Could not retain an accepted transcript segment");
+                                    }
+
                                     if app_clone.emit("transcript-update", &update).is_ok() {
                                         stats.emitted += 1;
                                         #[cfg(debug_assertions)]
@@ -303,15 +328,18 @@ pub fn start_transcription_task<R: Runtime>(
                                 stats.too_short += 1;
                             }
                             Err(TranscriptionError::ModelNotLoaded) => {
+                                complete = false;
                                 stats.record_failure(WorkerFailureCategory::ModelNotLoaded);
                             }
                             Err(error @ TranscriptionError::EngineFailed(_)) => {
+                                complete = false;
                                 stats.record_failure(WorkerFailureCategory::EngineFailed);
                                 warn!("Transcription engine failed: {}", error);
                                 let _ =
                                     app_clone.emit("transcription-warning", error.to_string());
                             }
                             Err(error @ TranscriptionError::UnsupportedLanguage(_)) => {
+                                complete = false;
                                 stats.record_failure(WorkerFailureCategory::UnsupportedLanguage);
                                 let _ =
                                     app_clone.emit("transcription-warning", error.to_string());
@@ -342,7 +370,8 @@ pub fn start_transcription_task<R: Runtime>(
                 }
 
                 emit_worker_log_snapshot(stats.snapshot_and_reset(), true);
-            }));
+                complete
+            });
         }
 
         let mut receiver = transcription_receiver;
@@ -361,9 +390,15 @@ pub fn start_transcription_task<R: Runtime>(
             "message": format!("{} chunks queued for processing - waiting for completion", total_chunks_queued)
         }));
 
-        for handle in worker_handles {
-            if handle.await.is_err() {
-                error!("Transcription worker panicked");
+        let mut complete = true;
+        while let Some(result) = workers.join_next().await {
+            match result {
+                Ok(true) => {}
+                Ok(false) => complete = false,
+                Err(_) => {
+                    complete = false;
+                    error!("Transcription worker panicked");
+                }
             }
         }
 
@@ -397,6 +432,7 @@ pub fn start_transcription_task<R: Runtime>(
             "Transcription worker task completed queued={} completed={}",
             final_queued, final_completed
         );
+        complete && final_queued == final_completed
     })
 }
 

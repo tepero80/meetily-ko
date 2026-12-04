@@ -122,10 +122,16 @@ export interface SummaryProcessResponse {
 // Pagination types for optimized transcript loading
 export interface MeetingMetadata {
   id: string;
+  transcript_ready?: boolean;
   title: string;
   created_at: string;
   updated_at: string;
   folder_path?: string;
+}
+
+export interface MeetingDetails extends MeetingMetadata {
+  transcript_ready: boolean;
+  transcripts: Transcript[];
 }
 
 export interface PaginatedTranscriptsResponse {
