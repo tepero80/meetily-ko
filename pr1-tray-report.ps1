@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+$isTest=$env:USERNAME -like 'meetily_*'
+if ($isTest) {Start-Transcript -Path (Join-Path $env:LOCALAPPDATA 'meetily-verification/tray-report.txt') -Force | Out-Null}
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 Add-Type -TypeDefinition @'
 using System;
@@ -35,6 +37,27 @@ try {
       Write-Host ("visible shell tree: " + ($names -join ', '))
    }
  }
+ if (!$isTest) {
+    $screen=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp=New-Object Drawing.Bitmap($screen.Width,100)
+    try {
+      $g=[Drawing.Graphics]::FromImage($bmp)
+      try { $g.CopyFromScreen($screen.Left,$screen.Bottom-100,0,0,$bmp.Size) } finally { $g.Dispose() }
+      $bmp.Save((Join-Path $env:MEETILY_TEST_EVIDENCE 'desktop-taskbar.png'))
+    } finally { $bmp.Dispose() }
+ }
+ $binding=[Reflection.BindingFlags]'Instance,NonPublic'
+ $iconIdField=$notify.GetType().GetField('id',$binding)
+ $winField=$notify.GetType().GetField('window',$binding)
+ if($iconIdField -and $winField) {
+    $ownId=$iconIdField.GetValue($notify); $ownWnd=$winField.GetValue($notify).Handle
+    $identifier=New-Object TrayProbe+Identifier
+    $identifier.size=[Runtime.InteropServices.Marshal]::SizeOf($identifier)
+    $identifier.hwnd=$ownWnd; $identifier.id=$ownId
+    $rectangle=New-Object TrayProbe+Rect
+    $result=[TrayProbe]::Shell_NotifyIconGetRect([ref]$identifier,[ref]$rectangle)
+    Write-Host "reference NotifyIcon id=$ownId rectStatus=$result left=$($rectangle.left) right=$($rectangle.right)"
+ }
  $found=0
  $h=[IntPtr]::Zero
  while (($h=[TrayProbe]::FindWindowEx([IntPtr]::Zero,$h,'tray_icon_app',$null)) -ne [IntPtr]::Zero) {
@@ -52,3 +75,4 @@ try {
  }
  Write-Host "Tauri tray window count=$found"
 } finally { $notify.Dispose() }
+if ($isTest) {Stop-Transcript | Out-Null}
