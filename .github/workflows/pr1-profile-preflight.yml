@@ -8,18 +8,17 @@ permissions:
 jobs:
   installed:
     runs-on: windows-2022
-    timeout-minutes: 33
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5296e32c5795d2982fc44146465968d823c71315
+          ref: 17a66ea4e317c47c7b648bc6012e122cbf94cfcc
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           path: diagnostics
           sparse-checkout: |
-
-            pr1-record-quick.ps1
+            pr1-restart-report.ps1
 
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -32,20 +31,20 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 47475249465
-          name: installer-47475249465-1
+          run-id: 47481676011
+          name: installer-47481676011-1
           path: installer
       - uses: AlekseyMartynov/action-vbcable-win@6ec0facd8780f0f463d7dc2fcfd630e06eb1fc0b
       - name: Verify current installer with measured CPU allowance
         shell: pwsh
         env:
-          MEETILY_CANDIDATE_SHA: 5296e32c5795d2982fc44146465968d823c71315
-          MEETILY_EXPECTED_INSTALLER_SHA256: be19803b8b13ac62eea3b60c3e0b4d70bb3810fb9d8c301f6094d6bdf8d43c09
+          MEETILY_CANDIDATE_SHA: 17a66ea4e317c47c7b648bc6012e122cbf94cfcc
+          MEETILY_EXPECTED_INSTALLER_SHA256: 5e862866ba087ddd8a1d5b7f95123ec0b46ba6fe03452016440ab88f72dbd3a0
           MEETILY_TEST_RECORDING_MIC: CABLE Output (VB-Audio Virtual Cable)
           MEETILY_TEST_RECORDING_SYSTEM: Speakers (VB-Audio Virtual Cable)
           MEETILY_WHISPER_MAX_CER: '0'
         run: |
-          ./diagnostics/pr1-record-quick.ps1
+          ./diagnostics/pr1-restart-report.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
