@@ -97,9 +97,18 @@ jobs:
           $paths = Get-Content $diag -Raw | ConvertFrom-Json
           if ($paths.profile -ne $userHome -or !$paths.roaming.StartsWith($userHome + '\',[StringComparison]::OrdinalIgnoreCase)) {throw 'Incorrect test account environment'}
           $js = (Resolve-Path scripts/windows-validation/installed-check.mjs).Path
-          $s = [IO.File]::ReadAllText($js).Replace("    try {`n      const target", "    this.child.on('exit', (code, signal) => console.log('Desktop launcher exited', code, signal));`n    try {`n      const target")
+          $s = [IO.File]::ReadAllText($js).Replace("`r`n","`n").Replace("    try {`n      const target", "    this.child.on('exit', (code, signal) => console.log('Desktop launcher exited', code, signal));`n    console.log('Requested CDP port',port);`n    try {`n      const target").Replace("stdio: 'ignore'", "stdio: 'inherit'")
           [IO.File]::WriteAllText($js,$s)
+          $snapshot = Start-Job -ArgumentList $userHome -ScriptBlock {
+            param($userHome)
+            Start-Sleep 14
+            Get-Process meetily,msedgewebview2,WerFault,pwsh -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId,MainWindowTitle,Responding | Format-Table -AutoSize | Out-String
+            Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ForEach-Object { [regex]::Matches($_.CommandLine,'--remote-debugging-[^ ]+') | ForEach-Object Value }
+            Get-ChildItem "$userHome/AppData/Roaming","$userHome/AppData/Local/meetily-verification" -ErrorAction SilentlyContinue | Select-Object FullName | Out-String
+            Get-ChildItem "$userHome/AppData" -Recurse -File -Include '*.log' -ErrorAction SilentlyContinue | Where-Object FullName -match 'meetily' | Select-Object -First 8 -ExpandProperty FullName
+          }
           try { node $js --prepare-legacy } finally {
+            Receive-Job -Job $snapshot -Wait -ErrorAction Continue
             Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Name -ErrorAction SilentlyContinue
             Get-ChildItem $dir -Name
             Get-ChildItem (Join-Path $userHome 'AppData/Roaming') -Name
