@@ -76,7 +76,7 @@ function report(write) {
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, write + '\n');
 }
 
-function proofFromArtifacts(candidate, directory, runId, runAttempt) {
+export function proofFromArtifacts(candidate, directory, runId, runAttempt) {
   const installerSha256 = readFileSync(join(directory, 'installer.sha256'), 'utf8').trim();
   const checks = requiredChecks.map(name => {
     const body = readFileSync(join(directory, name + '.json'));
@@ -88,7 +88,7 @@ function proofFromArtifacts(candidate, directory, runId, runAttempt) {
       throw new Error('Required scenario evidence is missing: ' + name);
     }
     return {
-      name, conclusion: evidence.conclusion, mergeSha: evidence.mergeSha,
+      name, metrics: evidence.metrics, conclusion: evidence.conclusion, mergeSha: evidence.mergeSha,
       installerSha256: evidence.installerSha256,
       evidenceSha256: createHash('sha256').update(body).digest('hex'),
     };

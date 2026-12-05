@@ -23,12 +23,16 @@ export function evaluateCandidate(candidate, proof) {
       !digestPattern.test(proof.installerSha256) || !Array.isArray(proof.checks)) {
     return ['missing or stale verification evidence'];
   }
+  return windowsCheckErrors(candidate.mergeSha, proof.installerSha256, proof.checks);
+}
+
+export function windowsCheckErrors(mergeSha, installerSha256, checks) {
   const errors = [];
   for (const name of requiredChecks) {
-    const entries = proof.checks.filter((check) => check?.name === name);
+    const entries = checks.filter((check) => check?.name === name);
     if (entries.length !== 1 || entries[0].conclusion !== 'success' ||
-        entries[0].mergeSha !== candidate.mergeSha ||
-        entries[0].installerSha256 !== proof.installerSha256 ||
+        entries[0].mergeSha !== mergeSha ||
+        entries[0].installerSha256 !== installerSha256 ||
         !digestPattern.test(entries[0].evidenceSha256)) {
       errors.push(`${name}: missing, duplicate, failed, or stale`);
     }
