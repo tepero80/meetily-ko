@@ -42,7 +42,7 @@ jobs:
           MEETILY_EXPECTED_INSTALLER_SHA256: 5ae44033d2e47636853de66dfc41448288fd0a92bbb481d6c6b4d2c8082a4419
           MEETILY_TEST_RECORDING_MIC: CABLE Output (VB-Audio Virtual Cable)
           MEETILY_TEST_RECORDING_SYSTEM: Speakers (VB-Audio Virtual Cable)
-          MEETILY_WHISPER_MAX_CER: '10'
+          MEETILY_WHISPER_MAX_CER: '0'
         run: |
           Copy-Item diagnostics/pr1-test-launcher.ps1 scripts/windows-validation/start-with-test-user.ps1 -Force
           Copy-Item diagnostics/pr1-installed-controller.ps1 scripts/windows-validation/run-installed-checks.ps1 -Force
@@ -51,7 +51,9 @@ jobs:
             await desktop.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:event|listen',{event:'import-error', target:{kind:'Any'},handler:window.__TAURI_INTERNALS__.transformCallback(e=>window.importDiagnostic=e.payload)})`);
           '@
           $js = [IO.File]::ReadAllText($check).Replace('  const meetingIds = {};',$listen+[Environment]::NewLine+'  const meetingIds = {};')
-          $js = $js.Replace('text: document.body.innerText})','text: document.body.innerText, importDiagnostic: window.importDiagnostic})')
+          $js = $js.Replace('text: document.body.innerText})','text: document.body.innerText, importDiagnostic: window.importDiagnostic, meetings: (await window.__TAURI_INTERNALS__.invoke("api_get_meetings")).map(m => m.title), importing: await window.__TAURI_INTERNALS__.invoke("is_import_in_progress_command")})')
+          $js = $js.Replace("desktop.evaluate('({url: location.href", "desktop.evaluate('(async()=>({url: location.href").Replace('invoke("is_import_in_progress_command")})','invoke("is_import_in_progress_command")}))()')
+          $js = $js.Replace('}, 300_000);','}, 90_000);')
           [IO.File]::WriteAllText($check,$js)
           $observer = (Resolve-Path ./scripts/windows-validation/observe-native-ui.ps1).Path
           $probe = @'
@@ -65,13 +67,16 @@ jobs:
           }
           '@
           $src = [IO.File]::ReadAllText($observer)
-          [IO.File]::WriteAllText($observer,$src.Replace("    `$icon = Find-ShellButton @('Meetily KO')",$probe + [Environment]::NewLine + "    `$icon = Find-ShellButton @('Meetily KO')"))
+          [IO.File]::WriteAllText($observer,$src.Replace("    `$icon = Find-ShellButton @('Meetily KO')",$probe + [Environment]::NewLine + "    `$icon = Find-ShellButton @('Meetily KO')"),[Text.UTF8Encoding]::new($true))
           try { ./scripts/windows-validation/run-installed-checks.ps1 -Installer ./installer/meetily-setup.exe }
           finally {
-            Get-ChildItem 'C:/Users/meetily_*/AppData/Roaming/com.meetily.ko/logs' -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+            $profileRoot = Split-Path (Split-Path (Split-Path $env:MEETILY_TEST_PROFILE))
+            Write-Host "Examined test profile $profileRoot"
+            Get-ChildItem $profileRoot -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'meetily' -and $_.FullName -notmatch 'webview|Crashpad|edge|leveldb|Microsoft' } | ForEach-Object {
               Write-Host $_.FullName
-              Get-Content -LiteralPath $_.FullName -Tail 90 | Select-String 'import|error|model|whisper|WAV|fail|permission|ffmpeg|denied'
+              Get-Content -LiteralPath $_.FullName -Tail 150 | Where-Object { $_ -match 'import|error|model|whisper|WAV|fail|permission|ffmpeg|denied' } | Select-Object -Last 50 | ForEach-Object { Write-Host $_ }
             }
+            Get-ChildItem $profileRoot -Recurse -File -Filter 'audio.wav' -ErrorAction SilentlyContinue | Select-Object -First 6 -ExpandProperty FullName | Write-Host
           }
       - uses: actions/upload-artifact@v4
         if: always()
