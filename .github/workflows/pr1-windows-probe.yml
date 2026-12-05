@@ -68,7 +68,7 @@ jobs:
     permissions:
       contents: read
     env:
-      MEETILY_CANDIDATE_SHA: 5296e32c5795d2982fc44146465968d823c71315
+      MEETILY_CANDIDATE_SHA: 17a66ea4e317c47c7b648bc6012e122cbf94cfcc
     outputs:
       digest: ${{ steps.build.outputs.installerSha256 }}
     steps:
@@ -92,16 +92,25 @@ jobs:
           path: ${{ runner.temp }}/meetily-candidate-installer/meetily-setup.exe
           if-no-files-found: error
           retention-days: 5
+      - name: Run the recording drain regression tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:ORT_SKIP_DOWNLOAD = '1'
+          $env:CMAKE_PROJECT_INCLUDE = (Resolve-Path .github/force-portable-ggml.cmake).Path.Replace('\','/')
+          $env:RUSTFLAGS = '-C target-cpu=x86-64-v2'
+          cargo test --locked --release -p meetily --lib audio::transcription::worker::tests::stop_
   installed:
     needs: build
     runs-on: windows-2022
-    timeout-minutes: 55
+    timeout-minutes: 150
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5296e32c5795d2982fc44146465968d823c71315
+          ref: 17a66ea4e317c47c7b648bc6012e122cbf94cfcc
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -117,7 +126,7 @@ jobs:
       - name: Run installed app with virtual cable and firewall
         shell: pwsh
         env:
-          MEETILY_CANDIDATE_SHA: 5296e32c5795d2982fc44146465968d823c71315
+          MEETILY_CANDIDATE_SHA: 17a66ea4e317c47c7b648bc6012e122cbf94cfcc
           MEETILY_EXPECTED_INSTALLER_SHA256: ${{ needs.build.outputs.digest }}
           MEETILY_TEST_RECORDING_MIC: CABLE Output (VB-Audio Virtual Cable)
           MEETILY_TEST_RECORDING_SYSTEM: Speakers (VB-Audio Virtual Cable)
