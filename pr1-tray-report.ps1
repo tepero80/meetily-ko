@@ -1,0 +1,54 @@
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TrayProbe {
+  [StructLayout(LayoutKind.Sequential)] public struct Identifier { public uint size; public IntPtr hwnd; public uint id; public Guid guid; }
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left,top,right,bottom; }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
+  [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref Identifier i, out Rect rect);
+}
+'@
+$who = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+foreach ($key in 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Policies/Explorer','HKLM:/Software/Microsoft/Windows/CurrentVersion/Policies/Explorer','HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer') {
+  $settings=Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+  if($settings) { Write-Host "$who $key NoTrayItemsDisplay=$($settings.NoTrayItemsDisplay) EnableAutoTray=$($settings.EnableAutoTray)" }
+}
+[uint32]$shellId=0
+[void][TrayProbe]::GetWindowThreadProcessId([TrayProbe]::GetShellWindow(),[ref]$shellId)
+Write-Host "identity=$who desktop-shell=$shellId session=$((Get-Process -Id $PID).SessionId)"
+$notify=New-Object Windows.Forms.NotifyIcon
+try {
+ $notify.Icon=[Drawing.SystemIcons]::Information
+ $notify.Text='Verification tray probe'
+ $notify.Visible=$true
+ for($t=0;$t -lt 10;$t++){[Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100}
+ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+ $u=[Windows.Automation.AutomationElement]; $tree=[Windows.Automation.TreeScope]
+ $desk=$u::RootElement
+ foreach ($elem in $desk.FindAll($tree::Children,[Windows.Automation.Condition]::TrueCondition)) {
+   if($elem.Current.ClassName -match 'Tray|Overflow') {
+      $names=@($elem.FindAll($tree::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.Name}|Where-Object {$_})
+      Write-Host ("visible shell tree: " + ($names -join ', '))
+   }
+ }
+ $found=0
+ $h=[IntPtr]::Zero
+ while (($h=[TrayProbe]::FindWindowEx([IntPtr]::Zero,$h,'tray_icon_app',$null)) -ne [IntPtr]::Zero) {
+  [uint32]$procId=0; [void][TrayProbe]::GetWindowThreadProcessId($h,[ref]$procId)
+  $proc=Get-Process -Id $procId
+  Write-Host "tray hwnd=$h process=$($proc.ProcessName) pid=$procId"
+  $found++
+  foreach($id in 0..16) {
+    $ident=New-Object TrayProbe+Identifier
+    $ident.size=[Runtime.InteropServices.Marshal]::SizeOf($ident); $ident.hwnd=$h; $ident.id=$id
+    $rect=New-Object TrayProbe+Rect
+    $hr=[TrayProbe]::Shell_NotifyIconGetRect([ref]$ident,[ref]$rect)
+    if($hr -ge 0 -or $id -lt 3) { Write-Host "icon=$id hresult=$hr l=$($rect.left) t=$($rect.top) r=$($rect.right) b=$($rect.bottom)" }
+  }
+ }
+ Write-Host "Tauri tray window count=$found"
+} finally { $notify.Dispose() }
