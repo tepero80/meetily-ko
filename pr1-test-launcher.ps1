@@ -34,8 +34,10 @@ try {
     [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($Request))
     $arguments = @('-NoProfile', '-NonInteractive', '-File', ('"' + $PSCommandPath + '"'),
         '-RequestFile', ('"' + $file + '"'))
+    $errorLog = "$file.stderr"
     $result = Start-Process (Get-Command pwsh).Source -ArgumentList $arguments -Credential $credential `
-        -WorkingDirectory $env:WINDIR -LoadUserProfile -PassThru -Wait -WindowStyle Hidden
+        -WorkingDirectory $env:WINDIR -LoadUserProfile -PassThru -Wait -WindowStyle Hidden -RedirectStandardError $errorLog
+    if ($result.ExitCode -ne 0) { Get-Content $errorLog | Write-Host }
     exit $result.ExitCode
 } finally {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
