@@ -46,6 +46,8 @@ In the test profile, download the multilingual local Whisper model before the of
 python scripts/windows-validation/fleurs_check.py score-db $candidateDatabase --meeting "1648=$meeting1648" --meeting "1574=$meeting1574" --meeting "1559=$meeting1559" --max-cer $approvedCerPercent
 ```
 
+For PR #1 the approved installed-app ceiling is 0% CER across the three pinned samples (115 normalized reference characters). Record the measured edit count and use `MEETILY_WHISPER_MAX_CER=0` for this acceptance run.
+
 An independent Windows smoke test ran the three prepared files through the official Whisper.cpp v1.8.3 CPU CLI with `ggml-small.bin` (`1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b`) in Korean. The output retained the final phrase and had 5 character edits over 115 reference characters (4.35%). This result covers the fixture and Whisper model. The required app check uses the installed candidate's decoding, Whisper and SQLite paths. [Whisper.cpp v1.8.3](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.8.3)
 
 ## Manual summary and upstream update gate

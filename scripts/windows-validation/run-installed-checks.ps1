@@ -30,7 +30,15 @@ function Start-LimitedProcess([string] $File, [string[]] $Arguments) {
     pwsh -NoProfile -NonInteractive -File "$PSScriptRoot/start-with-test-user.ps1" -Request $request
 }
 
-Start-LimitedProcess "$env:WINDIR\System32\cmd.exe" @('/d', '/c', 'exit 0')
+$checkProfile = @'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$key = "HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/ProfileList/$sid"
+$path = Get-ItemPropertyValue -LiteralPath $key -Name ProfileImagePath
+if ($sid -ne $args[0] -or $env:USERPROFILE -ne [Environment]::ExpandEnvironmentVariables($path)) {
+    throw 'The verification process is not using the disposable Windows account and profile.'
+}
+'@
+Start-LimitedProcess (Get-Command pwsh).Source @('-NoProfile', '-NonInteractive', '-CommandWithArgs', $checkProfile, $user.SID.Value)
 $userHome = (Get-CimInstance Win32_UserProfile -Filter "SID='$($user.SID.Value)'").LocalPath
 if (!$userHome) { throw 'The non-administrator verification user could not log in.' }
 $profile = Join-Path $userHome 'AppData/Roaming/com.meetily.ko'
@@ -60,14 +68,14 @@ if ((Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash -ne '1FC70F774D38E
 $codex = Join-Path $inputRoot 'codex.exe'
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /codepage:65001 "/out:$codex" (Join-Path $PSScriptRoot 'codex-double.cs')
 
-$installer = Get-Item -LiteralPath $Installer
-$digest = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+$installerFile = Get-Item -LiteralPath $Installer
+$digest = (Get-FileHash -LiteralPath $installerFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($digest -ne $env:MEETILY_EXPECTED_INSTALLER_SHA256) {
     throw 'The installer differs from the artifact produced for this candidate.'
 }
 $install = Join-Path $runtime 'app'
 $installerCopy = Join-Path $inputRoot 'meetily-setup.exe'
-Copy-Item -LiteralPath $installer.FullName -Destination $installerCopy
+Copy-Item -LiteralPath $installerFile.FullName -Destination $installerCopy
 $legacyInstaller = Join-Path $inputRoot 'meetily-v0.5.0-setup.exe'
 curl.exe --fail --location --retry 3 --output $legacyInstaller 'https://github.com/Zackriya-Solutions/meetily/releases/download/v0.5.0/meetily_0.5.0_x64-setup.exe'
 if ((Get-FileHash -LiteralPath $legacyInstaller -Algorithm SHA256).Hash -ne '555C55DBC7C6514C8E60C6A190EBE42107D7E2BC8BCE5EF2209BB472CA10561C') {
@@ -79,6 +87,18 @@ $env:MEETILY_LEGACY_APP = Join-Path $legacyInstall 'meetily.exe'
 $env:MEETILY_LEGACY_DB = Join-Path $userHome 'AppData/Roaming/com.meetily.ai/meeting_minutes.sqlite'
 if (!(Test-Path -LiteralPath $env:MEETILY_LEGACY_APP -PathType Leaf)) {
     throw 'The official v0.5.0 application is missing.'
+}
+# The official v0.5.0 executable imports Vulkan even to initialize its database.
+# Supply its missing loader only to the legacy installation, under the test account.
+if (!(Test-Path "$env:WINDIR/System32/vulkan-1.dll") -and !(Test-Path "$legacyInstall/vulkan-1.dll")) {
+    $vulkanArchive = Join-Path $inputRoot 'legacy-vulkan.zip'
+    $vulkanEntry = 'VulkanRT-1.4.309.0-Components/x64/vulkan-1.dll'
+    curl.exe --fail --location --retry 3 --output $vulkanArchive 'https://sdk.lunarg.com/sdk/download/1.4.309.0/windows/VulkanRT-1.4.309.0-Components.zip'
+    if ((Get-FileHash $vulkanArchive).Hash -ne '7D969F4D7B44E387667D3148F61559497C22D50CBE3D50ADC9E5409AFBCE2DF1') {
+        throw 'The legacy Vulkan package differs from the pinned LunarG runtime.'
+    }
+    tar.exe -xf $vulkanArchive -C $inputRoot $vulkanEntry
+    Start-LimitedProcess "$env:WINDIR\System32\xcopy.exe" @((Join-Path $inputRoot $vulkanEntry), $legacyInstall, '/Y', '/Q')
 }
 $app = Join-Path $install 'meetily.exe'
 

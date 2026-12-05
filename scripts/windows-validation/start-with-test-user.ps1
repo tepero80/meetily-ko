@@ -24,7 +24,6 @@ if ($PSCmdlet.ParameterSetName -eq 'TestUser') {
 }
 
 $password = ConvertTo-SecureString $env:MEETILY_TEST_PASSWORD -AsPlainText -Force
-$credential = [pscredential]::new(".\$env:MEETILY_TEST_USER", $password)
 Remove-Item Env:MEETILY_TEST_PASSWORD
 # CreateProcessWithLogonW has a short command-line limit. Keep request data in
 # the controller-owned input directory, which the standard account can only read.
@@ -32,11 +31,23 @@ $inputRoot = Join-Path $env:RUNNER_TEMP 'meetily-windows-input'
 $file = Join-Path $inputRoot ("launch-" + [Guid]::NewGuid().ToString('N') + ".json")
 try {
     [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($Request))
-    $arguments = @('-NoProfile', '-NonInteractive', '-File', ('"' + $PSCommandPath + '"'),
-        '-RequestFile', ('"' + $file + '"'))
-    $result = Start-Process (Get-Command pwsh).Source -ArgumentList $arguments -Credential $credential `
-        -WorkingDirectory $env:WINDIR -LoadUserProfile -PassThru -Wait -WindowStyle Hidden
-    exit $result.ExitCode
+    $info = [Diagnostics.ProcessStartInfo]::new((Get-Command pwsh).Source)
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $env:WINDIR
+    $info.UserName = $env:MEETILY_TEST_USER
+    $info.Domain = $env:COMPUTERNAME
+    $info.Password = $password
+    $info.LoadUserProfile = $true
+    $info.CreateNoWindow = $true
+    # Leave Environment uninitialized so Windows creates it for the test user.
+    foreach ($item in '-NoProfile','-NonInteractive','-File',$PSCommandPath,'-RequestFile',$file) {
+        $info.ArgumentList.Add($item)
+    }
+    $result = [Diagnostics.Process]::Start($info)
+    try {
+        $result.WaitForExit()
+        exit $result.ExitCode
+    } finally { $result.Dispose() }
 } finally {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
 }
