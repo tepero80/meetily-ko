@@ -51,7 +51,7 @@ jobs:
             $request = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
             pwsh -NoProfile -NonInteractive -File ./pr1-test-launcher.ps1 -Request $request
           }
-          Start-Limited "$env:WINDIR/System32/cmd.exe" @('/d','/c','exit 0')
+          Start-Limited "$env:WINDIR\System32\cmd.exe" @('/d','/c','exit 0')
           $userHome = (Get-CimInstance Win32_UserProfile -Filter "SID='$($user.SID.Value)'").LocalPath
           if (!$userHome) {throw 'No profile'}
           $dir = Join-Path $userHome 'AppData/Local/meetily-verification/legacy-v0.5.0'
