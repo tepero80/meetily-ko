@@ -16,9 +16,9 @@ if (!(Get-LocalGroupMember -Group $users | Where-Object SID -eq $user.SID)) {
 $subject = '*' + $user.SID.Value
 $identity = '*' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 icacls.exe $evidence /inheritance:r /grant:r "${identity}:(OI)(CI)F" | Out-Null
-icacls.exe $inputRoot /grant "${subject}:(OI)(CI)RX" /deny "${subject}:(OI)(CI)(GW,DE,DC)" | Out-Null
+icacls.exe $inputRoot /grant "${subject}:(OI)(CI)RX" /deny "${subject}:(OI)(CI)(WD,AD,WEA,WA,DE,DC,WDAC,WO)" | Out-Null
 $trustedSource = Split-Path (Split-Path $PSScriptRoot)
-icacls.exe $trustedSource /deny "${subject}:(OI)(CI)(GW,DE,DC)" | Out-Null
+icacls.exe $trustedSource /grant "${subject}:(OI)(CI)RX" /deny "${subject}:(OI)(CI)(WD,AD,WEA,WA,DE,DC,WDAC,WO)" | Out-Null
 
 function Get-LimitedProcessRequest([string] $File, [string[]] $Arguments) {
     $data = @{file=$File; arguments=$Arguments; env=@{}} | ConvertTo-Json -Compress

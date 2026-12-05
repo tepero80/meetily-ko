@@ -22,7 +22,7 @@ The official installer hash identifies the installer downloaded for the compatib
 
 [The Windows runner](../../../scripts/windows-validation/run-installed-checks.ps1) initializes the official release first. It runs the legacy fixture preparation step before starting the candidate installer, and grants the disposable account read access to the prepared inputs. [The desktop check](../../../scripts/windows-validation/installed-check.mjs) launches the legacy helper through the disposable-account launcher when running on that runner. The controller compares the migrated profile with the expected rows and audio hashes after opening the installed candidate.
 
-A local preparation run produced three synthetic meetings, 122 transcript rows and one AAC recording without starting the candidate. The hosted runner still needs to exercise the disposable-account and Windows ACL behavior.
+A local preparation run produced three synthetic meetings, 122 transcript rows and one AAC recording without starting the candidate. On the hosted Windows runner, a short command launched with the disposable account, while the nested encoded PowerShell command failed with Windows error 87. The controller now passes a short path to a per-launch request file. A separate run installed the pinned official release and confirmed that the account could read the launcher and inputs while Windows denied write access. [Hosted fixture check](https://github.com/tepero80/meetily-ko/actions/runs/47468177469)
 
 ## Prevention
 
