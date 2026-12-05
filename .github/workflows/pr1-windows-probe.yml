@@ -45,7 +45,9 @@ jobs:
               return next(i for i, d in enumerate(devices)
                           if d["hostapi"] == mme and label in d["name"] and d[direction] > 0)
           mic = find("CABLE Output", "max_input_channels")
-          speaker = find("CABLE Input", "max_output_channels")
+          speaker = sd.query_hostapis(mme)["default_output_device"]
+          if speaker < 0 or "VB-Audio" not in devices[speaker]["name"]:
+              raise SystemExit("Default Windows playback is not routed to the virtual cable")
           rate = 44100
           t = np.arange(rate * 3) / rate
           tone = (0.2 * np.sin(2 * np.pi * 997 * t)).astype("float32")
