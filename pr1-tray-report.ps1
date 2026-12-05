@@ -17,9 +17,9 @@ foreach ($key in 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Policies/Explo
   $settings=Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
   if($settings) { Write-Host "$who $key NoTrayItemsDisplay=$($settings.NoTrayItemsDisplay) EnableAutoTray=$($settings.EnableAutoTray)" }
 }
-[uint32]$shellId=0
-[void][TrayProbe]::GetWindowThreadProcessId([TrayProbe]::GetShellWindow(),[ref]$shellId)
-Write-Host "identity=$who desktop-shell=$shellId session=$((Get-Process -Id $PID).SessionId)"
+[uint32]$desktopExplorerPid=0
+[void][TrayProbe]::GetWindowThreadProcessId([TrayProbe]::GetShellWindow(),[ref]$desktopExplorerPid)
+Write-Host "identity=$who desktop-shell=$desktopExplorerPid session=$((Get-Process -Id $PID).SessionId)"
 $notify=New-Object Windows.Forms.NotifyIcon
 try {
  $notify.Icon=[Drawing.SystemIcons]::Information
