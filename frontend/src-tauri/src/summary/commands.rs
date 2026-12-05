@@ -365,7 +365,30 @@ pub async fn api_get_summary<R: Runtime>(
     );
     let pool = state.db_manager.pool();
 
-    match SummaryProcessesRepository::get_summary_data_for_meeting(pool, &meeting_id).await {
+    // A previous app process may have exited after reserving the request.
+    let _start_guard = SUMMARY_START_LOCK.lock().await;
+    if SummaryService::active_generation(&meeting_id).is_none() {
+        let recovered = sqlx::query(
+            "UPDATE summary_processes SET status = 'failed', error = ?,
+                    result = COALESCE(result_backup, result), result_backup = NULL,
+                    result_backup_timestamp = NULL, updated_at = ?, end_time = ?
+             WHERE meeting_id = ? AND LOWER(status) = 'pending'
+             AND EXISTS (SELECT 1 FROM transcript_chunks
+                         WHERE meeting_id = summary_processes.meeting_id AND model = 'codex-cli')",
+        )
+        .bind("이전 회의록 작성이 중단되었습니다. 다시 시도해 주세요.")
+        .bind(Utc::now())
+        .bind(Utc::now())
+        .bind(&meeting_id)
+        .execute(pool)
+        .await;
+        if recovered.is_err() {
+            return Err("회의록의 이전 작업 상태를 확인할 수 없습니다.".into());
+        }
+    }
+    drop(_start_guard);
+
+    match SummaryProcessesRepository::get_summary_data(pool, &meeting_id).await {
         Ok(Some(process)) => {
             let mut status = process.status.to_lowercase();
             let mut error = process.error;
@@ -386,7 +409,7 @@ pub async fn api_get_summary<R: Runtime>(
             if status == "completed" && !data.as_ref().is_some_and(summary_is_renderable) {
                 status = "error".to_string();
                 error = Some(
-                    "Stored summary data is missing or invalid. Generate the summary again."
+                    "저장된 회의록 내용이 없거나 읽을 수 없습니다. 회의록을 다시 작성해 주세요."
                         .to_string(),
                 );
                 data = None;
@@ -475,6 +498,10 @@ pub async fn api_process_transcript<R: Runtime>(
 ) -> Result<ProcessTranscriptResponse, String> {
     use uuid::Uuid;
 
+    if model == "codex-cli" {
+        return Err("회의 화면의 회의록 작성 버튼에서 시작해 주세요.".into());
+    }
+
     let m_id = meeting_id.unwrap_or_else(|| format!("meeting-{}", Uuid::new_v4()));
     log_info!(
         "api_process_transcript (native) called for meeting_id: {}, model: {}",
@@ -494,6 +521,28 @@ pub async fn api_process_transcript<R: Runtime>(
 
     // ponytail: summary starts are rare; use per-meeting locks only if start contention is measured.
     let _start_guard = SUMMARY_START_LOCK.lock().await;
+    let transcript_ready: Option<bool> =
+        sqlx::query_scalar("SELECT transcript_ready FROM meetings WHERE id = ?")
+            .bind(&m_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| "전사 저장 상태를 확인할 수 없습니다.")?;
+    if transcript_ready == Some(false) {
+        return Err("전사 저장이 완료된 뒤 회의록을 작성할 수 있습니다.".into());
+    }
+    if let Some(active_start) = SummaryService::active_generation(&m_id) {
+        let codex_active: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM codex_summary_requests WHERE meeting_id = ? AND started_at = ?)",
+        )
+        .bind(&m_id)
+        .bind(active_start)
+        .fetch_one(&pool)
+        .await
+        .map_err(|_| "회의록의 현재 상태를 확인할 수 없습니다.")?;
+        if codex_active {
+            return Err("이 회의의 회의록을 작성 중입니다.".into());
+        }
+    }
     let started_at = next_summary_start(Utc::now());
     SummaryProcessesRepository::create_or_reset_process(&pool, &m_id, started_at)
         .await
@@ -550,6 +599,91 @@ pub async fn api_process_transcript<R: Runtime>(
     })
 }
 
+#[tauri::command]
+pub async fn api_generate_codex_summary(
+    state: tauri::State<'_, AppState>,
+    meeting_id: String,
+    request_id: String,
+    custom_prompt: Option<String>,
+) -> Result<ProcessTranscriptResponse, String> {
+    let request_id = uuid::Uuid::parse_str(&request_id)
+        .map_err(|_| "회의록 요청 번호가 올바르지 않습니다.")?
+        .to_string();
+    let pool = state.db_manager.pool().clone();
+    let _start_guard = SUMMARY_START_LOCK.lock().await;
+    let storage_error = |_| "회의록 작성에 필요한 데이터를 저장하거나 읽을 수 없습니다.".to_string();
+    let mut transaction = pool.begin().await.map_err(storage_error)?;
+
+    let previous_start: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT started_at FROM codex_summary_requests WHERE meeting_id = ? AND request_id = ?",
+    )
+    .bind(&meeting_id)
+    .bind(&request_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(storage_error)?;
+    if let Some(started_at) = previous_start {
+        return Ok(codex_response(started_at));
+    }
+    if SummaryService::active_generation(&meeting_id).is_some() {
+        return Err("이 회의의 회의록을 작성 중입니다.".into());
+    }
+
+    let segments: Vec<(String, Option<f64>, String)> = sqlx::query_as(
+        "SELECT t.transcript, t.audio_start_time, t.timestamp
+         FROM transcripts t JOIN meetings m ON t.meeting_id = m.id
+         WHERE m.id = ? AND m.transcript_ready = 1
+         ORDER BY CASE WHEN t.audio_start_time IS NULL THEN t.rowid END,
+                  t.audio_start_time, t.rowid",
+    )
+    .bind(&meeting_id)
+    .fetch_all(&mut *transaction)
+    .await
+    .map_err(storage_error)?;
+    if !segments.iter().any(|(text, _, _)| !text.trim().is_empty()) {
+        return Err("전사 저장이 완료된 뒤 회의록을 작성할 수 있습니다.".into());
+    }
+    let mut transcript = String::new();
+    for (text, time, timestamp) in segments {
+        use std::fmt::Write;
+        if let Some(seconds) = time {
+            let seconds = seconds as u64;
+            let _ = write!(transcript, "[{:02}:{:02}] ", seconds / 60, seconds % 60);
+        } else {
+            let _ = write!(transcript, "{timestamp} ");
+        }
+        let _ = writeln!(transcript, "{text}");
+    }
+    let prompt = super::codex::meeting_prompt(&transcript, custom_prompt.as_deref())?;
+    let started_at = next_summary_start(Utc::now());
+    SummaryProcessesRepository::create_or_reset_process(&mut *transaction, &meeting_id, started_at)
+        .await
+        .map_err(storage_error)?;
+    TranscriptChunksRepository::save_transcript_data(
+        &mut *transaction, &meeting_id, &transcript, "codex-cli", "default", 0, 0,
+    )
+    .await
+    .map_err(storage_error)?;
+    sqlx::query("INSERT INTO codex_summary_requests VALUES (?, ?, ?)")
+        .bind(&meeting_id)
+        .bind(&request_id)
+        .bind(started_at)
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+    transaction.commit().await.map_err(storage_error)?;
+    let token = SummaryService::register_cancellation_token(&meeting_id, started_at);
+    tauri::async_runtime::spawn(super::codex::finish(pool, meeting_id, started_at, token, prompt));
+    Ok(codex_response(started_at))
+}
+
+fn codex_response(started_at: DateTime<Utc>) -> ProcessTranscriptResponse {
+    ProcessTranscriptResponse {
+        message: "회의록 작성 요청을 접수했습니다.".into(),
+        process_id: started_at.to_rfc3339_opts(SecondsFormat::Nanos, true),
+    }
+}
+
 /// Cancels an ongoing summary generation process
 ///
 /// This command triggers the cancellation token for the specified meeting,
@@ -566,9 +700,36 @@ pub async fn api_cancel_summary<R: Runtime>(
         .with_timezone(&Utc);
     log_info!("api_cancel_summary called for meeting_id: {}", meeting_id);
 
+    let pool = state.db_manager.pool();
+    let codex_attempt: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM codex_summary_requests WHERE meeting_id = ? AND started_at = ?
+        )",
+    )
+    .bind(&meeting_id)
+    .bind(started_at)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| "회의록의 현재 상태를 확인할 수 없습니다.")?;
     let cancellation_requested = SummaryService::cancel_summary(&meeting_id, started_at);
-    let cancelled = if cancellation_requested {
-        let pool = state.db_manager.pool();
+    let cancelled = if cancellation_requested && codex_attempt {
+        // The Codex task records cancellation only after closing the child process.
+        let stopped = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while SummaryService::active_generation(&meeting_id) == Some(started_at) {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }).await.is_ok();
+        if stopped {
+            SummaryProcessesRepository::get_summary_data(pool, &meeting_id)
+                .await
+                .map_err(|_| "회의록의 취소 상태를 확인할 수 없습니다.")?
+                .is_some_and(|process| {
+                    process.start_time == Some(started_at) && process.status == "cancelled"
+                })
+        } else {
+            false
+        }
+    } else if cancellation_requested {
         match SummaryProcessesRepository::update_process_cancelled(pool, &meeting_id, started_at)
             .await
         {

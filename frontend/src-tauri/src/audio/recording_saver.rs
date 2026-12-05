@@ -89,34 +89,12 @@ impl RecordingSaver {
         }
     }
 
-    /// Add or update a structured transcript segment (upserts based on sequence_id)
-    /// Also saves incrementally to disk
-    pub fn add_transcript_segment(&self, segment: TranscriptSegment) {
-        if let Ok(mut segments) = self.transcript_segments.lock() {
-            // Check if segment with same sequence_id exists (update it)
-            if let Some(existing) = segments.iter_mut().find(|s| s.sequence_id == segment.sequence_id) {
-                *existing = segment.clone();
-                info!("Updated transcript segment {} (seq: {}) - total segments: {}",
-                      segment.id, segment.sequence_id, segments.len());
-            } else {
-                // New segment, add it
-                segments.push(segment.clone());
-                info!("Added new transcript segment {} (seq: {}) - total segments: {}",
-                      segment.id, segment.sequence_id, segments.len());
-            }
-        } else {
-            error!("Failed to lock transcript segments for adding segment {}", segment.id);
-        }
-
-        // NEW: Save incrementally to disk
-        if let Some(folder) = &self.meeting_folder {
-            if let Err(_) = self.write_transcripts_json(folder) {
-                warn!("Failed to write incremental transcript update");
-            }
+    fn add_transcript_segment(&self, segment: TranscriptSegment) {
+        if let Err(error) = self.transcript_collector().record(segment) {
+            warn!("Failed to checkpoint the transcript: {error}");
         }
     }
 
-    /// Legacy method for backward compatibility - converts text to basic segment
     pub fn add_transcript_chunk(&self, text: String) {
         let segment = TranscriptSegment {
             id: format!("seg_{}", chrono::Utc::now().timestamp_millis()),
@@ -278,56 +256,7 @@ impl RecordingSaver {
 
     /// Write transcripts.json to disk (atomic write with temp file and validation)
     fn write_transcripts_json(&self, folder: &PathBuf) -> Result<()> {
-        // Clone segments to avoid holding lock during I/O
-        let segments_clone = if let Ok(segments) = self.transcript_segments.lock() {
-            segments.clone()
-        } else {
-            error!("Failed to lock transcript segments for writing");
-            return Err(anyhow::anyhow!("Failed to lock transcript segments"));
-        };
-
-        info!("Writing {} transcript segments to JSON", segments_clone.len());
-
-        let transcript_path = folder.join("transcripts.json");
-        let temp_path = folder.join(".transcripts.json.tmp");
-
-        // Create JSON structure
-        let json = serde_json::json!({
-            "version": "1.0",
-            "segments": segments_clone,
-            "last_updated": chrono::Utc::now().to_rfc3339(),
-            "total_segments": segments_clone.len()
-        });
-
-        // Serialize to pretty JSON string
-        let json_string = serde_json::to_string_pretty(&json)
-            .map_err(|e| {
-                error!("Failed to serialize transcripts to JSON: {}", e);
-                anyhow::anyhow!("JSON serialization failed: {}", e)
-            })?;
-
-        // Write to temp file with error handling
-        std::fs::write(&temp_path, &json_string)
-            .map_err(|e| {
-                error!("Failed to write transcript temp file");
-                anyhow::anyhow!("Failed to write temp file: {}", e)
-            })?;
-
-        // Verify temp file was written correctly
-        if !temp_path.exists() {
-            error!("Temp transcript file does not exist after write");
-            return Err(anyhow::anyhow!("Temp file verification failed"));
-        }
-
-        // Atomic rename
-        std::fs::rename(&temp_path, &transcript_path)
-            .map_err(|e| {
-                error!("Failed to replace transcript file");
-                anyhow::anyhow!("Failed to rename transcript file: {}", e)
-            })?;
-
-        info!("✅ Successfully wrote transcripts.json with {} segments", segments_clone.len());
-        Ok(())
+        write_transcripts_json(&self.transcript_segments, folder)
     }
 
     // in frontend/src-tauri/src/audio/recording_saver.rs
@@ -457,6 +386,13 @@ impl RecordingSaver {
     }
 
     /// Get accumulated transcript segments (for reload sync)
+    pub(super) fn transcript_collector(&self) -> RecordingTranscriptCollector {
+        RecordingTranscriptCollector {
+            segments: Arc::clone(&self.transcript_segments),
+            folder: self.meeting_folder.clone(),
+        }
+    }
+
     pub fn get_transcript_segments(&self) -> Vec<TranscriptSegment> {
         if let Ok(segments) = self.transcript_segments.lock() {
             segments.clone()
@@ -475,4 +411,83 @@ impl Default for RecordingSaver {
     fn default() -> Self {
         Self::new()
     }
+}
+
+
+#[derive(Clone)]
+pub struct RecordingTranscriptCollector {
+    segments: Arc<Mutex<Vec<TranscriptSegment>>>,
+    folder: Option<PathBuf>,
+}
+
+impl RecordingTranscriptCollector {
+    pub(super) fn record(&self, segment: TranscriptSegment) -> Result<()> {
+        {
+            let mut segments = self.segments.lock().map_err(|_| anyhow::anyhow!("Transcript lock poisoned"))?;
+            if let Some(existing) = segments.iter_mut().find(|current| current.sequence_id == segment.sequence_id) {
+                *existing = segment;
+            } else {
+                segments.push(segment);
+            }
+        }
+        if let Some(folder) = &self.folder {
+            if let Err(error) = write_transcripts_json(&self.segments, folder) {
+                warn!("Could not write transcript checkpoint: {error}");
+            }
+        }
+        Ok(())
+    }
+}
+
+fn write_transcripts_json(transcript_segments: &Mutex<Vec<TranscriptSegment>>, folder: &PathBuf) -> Result<()> {
+    // Clone segments to avoid holding lock during I/O
+    let segments_clone = if let Ok(segments) = transcript_segments.lock() {
+        segments.clone()
+    } else {
+        error!("Failed to lock transcript segments for writing");
+        return Err(anyhow::anyhow!("Failed to lock transcript segments"));
+    };
+
+    info!("Writing {} transcript segments to JSON", segments_clone.len());
+
+    let transcript_path = folder.join("transcripts.json");
+    let temp_path = folder.join(".transcripts.json.tmp");
+
+    // Create JSON structure
+    let json = serde_json::json!({
+        "version": "1.0",
+        "segments": segments_clone,
+        "last_updated": chrono::Utc::now().to_rfc3339(),
+        "total_segments": segments_clone.len()
+    });
+
+    // Serialize to pretty JSON string
+    let json_string = serde_json::to_string_pretty(&json)
+        .map_err(|e| {
+            error!("Failed to serialize transcripts to JSON: {}", e);
+            anyhow::anyhow!("JSON serialization failed: {}", e)
+        })?;
+
+    // Write to temp file with error handling
+    std::fs::write(&temp_path, &json_string)
+        .map_err(|e| {
+            error!("Failed to write transcript temp file");
+            anyhow::anyhow!("Failed to write temp file: {}", e)
+        })?;
+
+    // Verify temp file was written correctly
+    if !temp_path.exists() {
+        error!("Temp transcript file does not exist after write");
+        return Err(anyhow::anyhow!("Temp file verification failed"));
+    }
+
+    // Atomic rename
+    std::fs::rename(&temp_path, &transcript_path)
+        .map_err(|e| {
+            error!("Failed to replace transcript file");
+            anyhow::anyhow!("Failed to rename transcript file: {}", e)
+        })?;
+
+    info!("✅ Successfully wrote transcripts.json with {} segments", segments_clone.len());
+    Ok(())
 }

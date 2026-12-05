@@ -82,7 +82,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
         console.log('Tauri is initialized and ready, is_recording result:', result);
       } catch (error) {
         console.error('Tauri initialization error:', error);
-        alert('Failed to initialize recording. Please check the console for details.');
+        alert('녹음을 준비하지 못했습니다. 녹음 장치를 확인한 뒤 다시 시도하세요.');
       }
     };
     checkTauri();
@@ -119,26 +119,31 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
 
       // Check for device-related errors
       if (errorMsg.startsWith('Your saved ') && errorMsg.includes('Choose a device in Recording Settings.')) {
-        setDeviceError({ title: 'Update Audio Device Selection', message: errorMsg });
+        const device = errorMsg.startsWith('Your saved microphone') ? '마이크'
+          : errorMsg.startsWith('Your saved system-audio') ? '시스템 오디오' : '오디오 장치';
+        setDeviceError({
+          title: '오디오 장치 다시 선택',
+          message: `저장된 ${device} 설정을 사용할 수 없습니다. 녹음 설정에서 장치를 다시 선택하세요.`,
+        });
       } else if (errorMsg.includes('microphone') || errorMsg.includes('mic') || errorMsg.includes('input')) {
         setDeviceError({
-          title: 'Microphone Not Available',
-          message: 'Unable to access your microphone. Please check that:\n• Your microphone is connected\n• The app has microphone permissions\n• No other app is using the microphone'
+          title: '마이크를 사용할 수 없습니다',
+          message: '마이크 연결과 접근 권한을 확인하세요. 다른 앱이 마이크를 단독으로 사용하는 경우 해당 앱을 닫아 주세요.'
         });
       } else if (errorMsg.includes('system audio') || errorMsg.includes('speaker') || errorMsg.includes('output')) {
         setDeviceError({
-          title: 'System Audio Not Available',
-          message: 'Unable to capture system audio. Please check that:\n• A virtual audio device (like BlackHole) is installed\n• The app has screen recording permissions (macOS)\n• System audio is properly configured'
+          title: '시스템 오디오를 사용할 수 없습니다',
+          message: '오디오 출력 장치를 확인하고 녹음 설정에서 사용할 시스템 오디오 장치를 다시 선택하세요.'
         });
       } else if (errorMsg.includes('permission')) {
         setDeviceError({
-          title: 'Permission Required',
-          message: 'Recording permissions are required. Please:\n• Grant microphone access in System Settings\n• Grant screen recording access for system audio (macOS)\n• Restart the app after granting permissions'
+          title: '접근 권한이 필요합니다',
+          message: '시스템 설정에서 마이크 접근 권한을 허용한 뒤 앱을 다시 열어 주세요.'
         });
       } else {
         setDeviceError({
-          title: 'Recording Failed',
-          message: 'Unable to start recording. Please check your audio device settings and try again.'
+          title: '녹음하지 못했습니다',
+          message: '녹음을 시작하지 못했습니다. 오디오 장치 설정을 확인한 뒤 다시 시도하세요.'
         });
       }
     }
@@ -220,7 +225,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       console.log('Recording paused successfully');
     } catch (error) {
       console.error('Failed to pause recording:', error);
-      alert('Failed to pause recording. Please check the console for details.');
+      alert('녹음을 일시 정지하지 못했습니다. 다시 시도하세요.');
     } finally {
       setIsPausing(false);
     }
@@ -238,7 +243,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       console.log('Recording resumed successfully');
     } catch (error) {
       console.error('Failed to resume recording:', error);
-      alert('Failed to resume recording. Please check the console for details.');
+      alert('녹음을 다시 시작하지 못했습니다. 다시 시도하세요.');
     } finally {
       setIsResuming(false);
     }
@@ -274,7 +279,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
           console.log('Calling onRecordingStop(false) due to transcript error');
           onRecordingStop(false);
           if (onTranscriptionError) {
-            onTranscriptionError(errorMessage);
+            onTranscriptionError('실시간 전사에 실패했습니다. 전사 모델과 녹음 설정을 확인하세요.');
           }
         });
 
@@ -341,9 +346,9 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       <div className="flex flex-col space-y-2">
         <div className="flex items-center space-x-2 bg-white rounded-full shadow-lg px-4 py-2">
           {(isProcessing || isGloballyStopping) && !isParentProcessing ? (
-            <div className="flex items-center space-x-2">
+            <div className="flex items-center space-x-2" role="status" aria-busy="true">
               <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-gray-900"></div>
-              <span className="text-sm text-gray-600">Processing recording...</span>
+              <span className="text-sm text-gray-600">녹음을 처리하는 중…</span>
             </div>
           ) : (
             <>
@@ -389,6 +394,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <button
+                          aria-label="녹음 시작"
                           onClick={() => {
                             Analytics.trackButtonClick('start_recording', 'recording_controls');
                             handleStartRecording();
@@ -405,7 +411,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                         </button>
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p>Start recording</p>
+                        <p>녹음 시작</p>
                       </TooltipContent>
                     </Tooltip>
                   ) : (
@@ -432,13 +438,13 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                             {isPaused ? <Play size={16} /> : <Pause size={16} />}
                             {(isPausing || isResuming) && (
                               <div className="absolute -top-8 text-gray-600 font-medium text-xs">
-                                {isPausing ? 'Pausing...' : 'Resuming...'}
+                                {isPausing ? '일시 정지하는 중…' : '녹음 재개 중…'}
                               </div>
                             )}
                           </button>
                         </TooltipTrigger>
                         <TooltipContent>
-                          <p>{isPaused ? 'Resume recording' : 'Pause recording'}</p>
+                          <p>{isPaused ? '녹음 재개' : '녹음 일시 정지'}</p>
                         </TooltipContent>
                       </Tooltip>
 
@@ -449,6 +455,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                               Analytics.trackButtonClick('stop_recording', 'recording_controls');
                               handleStopRecording();
                             }}
+                            aria-label="녹음 종료"
                             disabled={isStopping || isPausing || isResuming || isStartingRecording}
                             className={`w-10 h-10 flex items-center justify-center ${isStopping || isPausing || isResuming || isStartingRecording ? 'bg-gray-400' : 'bg-red-500 hover:bg-red-600'
                               } rounded-full text-white transition-colors relative`}
@@ -456,13 +463,13 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                             <Square size={16} />
                             {isStopping && (
                               <div className="absolute -top-8 text-gray-600 font-medium text-xs">
-                                Stopping...
+                                종료 중…
                               </div>
                             )}
                           </button>
                         </TooltipTrigger>
                         <TooltipContent>
-                          <p>Stop recording</p>
+                          <p>녹음 종료</p>
                         </TooltipContent>
                       </Tooltip>
                     </>
@@ -490,7 +497,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
         {/* Show validation status only */}
         {isValidatingModel && (
           <div className="text-xs text-gray-600 text-center mt-2">
-            Validating speech recognition...
+            음성 인식 상태를 확인하는 중…
           </div>
         )}
 
@@ -501,7 +508,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
             <button
               onClick={() => setDeviceError(null)}
               className="absolute right-3 top-3 text-red-600 hover:text-red-800 transition-colors"
-              aria-label="Close alert"
+              aria-label="알림 닫기"
             >
               <X className="h-4 w-4" />
             </button>
@@ -520,7 +527,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
 
         {/* {showPlayback && recordingPath && (
         <div className="text-sm text-gray-600 px-4">
-          Recording saved to: {recordingPath}
+          녹음 저장 위치 {recordingPath}
         </div>
       )} */}
       </div>

@@ -20,7 +20,6 @@ import { OnboardingProvider } from '@/contexts/OnboardingContext'
 import { OnboardingFlow } from '@/components/onboarding'
 import { loadBetaFeatures } from '@/types/betaFeatures'
 import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast'
-import { UpdateCheckProvider } from '@/components/UpdateCheckProvider'
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
@@ -112,8 +111,8 @@ export default function RootLayout({
       console.log('[Layout] Received request-recording-toggle from tray');
 
       if (showOnboarding) {
-        toast.error("Please complete setup first", {
-          description: "You need to finish onboarding before you can start recording."
+        toast.error("먼저 초기 설정을 완료하세요", {
+          description: "초기 설정을 완료한 뒤 녹음을 시작할 수 있습니다."
         });
       } else {
         // If in main app, forward to useRecordingStart via window event
@@ -133,8 +132,8 @@ export default function RootLayout({
     const betaFeatures = loadBetaFeatures();
 
     if (!betaFeatures.importAndRetranscribe) {
-      toast.error('Beta feature disabled', {
-        description: 'Enable "Import Audio & Retranscribe" in Settings > Beta to use this feature.'
+      toast.error('베타 기능이 꺼져 있습니다', {
+        description: '설정의 베타 탭에서 오디오 가져오기와 다시 전사를 켜세요.'
       });
       return;
     }
@@ -150,8 +149,8 @@ export default function RootLayout({
       setImportFilePath(audioFile);
       setShowImportDialog(true);
     } else if (paths.length > 0) {
-      toast.error('Please drop an audio file', {
-        description: `Supported formats: ${getAudioFormatsDisplayList()}`
+      toast.error('오디오 파일을 놓아 주세요', {
+        description: `지원 형식: ${getAudioFormatsDisplayList()}`
       });
     }
   }, []);
@@ -231,7 +230,7 @@ export default function RootLayout({
   }
 
   return (
-    <html lang="en">
+    <html lang="ko">
       <body className={`${sourceSans3.variable} font-sans antialiased`}>
         <AnalyticsProvider>
           <RecordingStateProvider>
@@ -239,7 +238,6 @@ export default function RootLayout({
               <ConfigProvider>
                 <OllamaDownloadProvider>
                   <OnboardingProvider>
-                    <UpdateCheckProvider>
                       <SidebarProvider>
                         <TooltipProvider>
                           <RecordingPostProcessingProvider>
@@ -267,7 +265,6 @@ export default function RootLayout({
                           </RecordingPostProcessingProvider>
                         </TooltipProvider>
                       </SidebarProvider>
-                    </UpdateCheckProvider>
                   </OnboardingProvider>
 
                 </OllamaDownloadProvider>

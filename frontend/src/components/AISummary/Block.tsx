@@ -29,31 +29,31 @@ interface CommandOption {
 const COMMANDS: CommandOption[] = [
   { 
     id: 'text', 
-    label: 'Text', 
+    label: '텍스트',
     type: 'text', 
     icon: 'T', 
-    description: 'Just start writing with plain text' 
+    description: '일반 텍스트를 입력합니다.'
   },
   { 
     id: 'bullet', 
-    label: 'Bullet List', 
+    label: '글머리 기호 목록',
     type: 'bullet', 
     icon: '•', 
-    description: 'Create a bulleted list' 
+    description: '글머리 기호 목록을 만듭니다.'
   },
   { 
     id: 'h1', 
-    label: 'Heading 1', 
+    label: '제목 1',
     type: 'heading1', 
     icon: 'H1', 
-    description: 'Big section heading' 
+    description: '큰 섹션 제목'
   },
   { 
     id: 'h2', 
-    label: 'Heading 2', 
+    label: '제목 2',
     type: 'heading2', 
     icon: 'H2', 
-    description: 'Medium section heading' 
+    description: '중간 크기 섹션 제목'
   },
 ];
 
@@ -250,7 +250,7 @@ export const BlockComponent: React.FC<BlockProps> = ({
             ${block.type === 'heading1' ? 'text-xl font-bold' : ''}
             ${block.type === 'heading2' ? 'text-lg font-semibold' : ''}
           `}
-          placeholder="Type '/' for commands..."
+          placeholder="명령 목록을 열려면 /를 입력하세요"
         />
 
         {showCommands && (

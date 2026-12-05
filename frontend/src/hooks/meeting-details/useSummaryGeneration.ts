@@ -28,8 +28,8 @@ async function resolveSummaryLanguage(
     if (perMeeting.language) return perMeeting.language;
   } catch (err) {
     console.warn('Failed to load meeting summary language:', err);
-    toast.warning('Could not load saved summary language', {
-      description: 'Using Auto for this generation.',
+    toast.warning('저장된 회의록 언어를 불러오지 못했습니다.', {
+      description: '이번에는 회의록 언어를 자동으로 선택합니다.',
     });
   }
 
@@ -43,8 +43,8 @@ async function resolveSummaryLanguage(
   try {
     const detection = await detectAndCacheSummaryLanguage(meetingId, transcriptTexts);
     if (detection.reason === 'tie') {
-      toast.warning('Bilingual transcript detected', {
-        description: 'Pick a summary language manually if Auto chooses the wrong fallback.',
+      toast.warning('전사문에 두 언어가 섞여 있습니다.', {
+        description: '자동으로 선택한 언어가 다르면 회의록 언어를 직접 선택하세요.',
       });
     }
     return detection.language;
@@ -70,6 +70,7 @@ interface UseSummaryGenerationProps {
   meeting: {
     id: string;
     created_at: string;
+    transcript_ready: boolean;
   };
   transcripts: Transcript[];
   modelConfig: ModelConfig;
@@ -79,6 +80,13 @@ interface UseSummaryGenerationProps {
   updateMeetingTitle: (title: string) => void;
   setAiSummary: (summary: MeetingSummary | null) => void;
   onOpenModelSettings?: () => void;
+}
+
+function summaryErrorMessage(error: unknown): string {
+  const detail = error instanceof Error ? error.message : String(error ?? '');
+  if (/[가-힣]/.test(detail)) return detail;
+  if (detail) console.error('Failed to generate summary:', error);
+  return '회의록 작성에 실패했습니다. 다시 시도하세요.';
 }
 
 export function useSummaryGeneration({
@@ -97,7 +105,7 @@ export function useSummaryGeneration({
   const [summaryStatus, setSummaryStatus] = useState<SummaryStatus>(() => restoredSummaryStatus(restored));
   const [summaryError, setSummaryError] = useState<string | null>(() =>
     restoredSummaryStatus(restored) === 'error'
-      ? restored?.error || 'Summary generation failed. Please retry.'
+      ? summaryErrorMessage(restored?.error)
       : null,
   );
   const mountedRef = useRef(true);
@@ -117,15 +125,15 @@ export function useSummaryGeneration({
   const getSummaryStatusMessage = useCallback((status: SummaryStatus) => {
     switch (status) {
       case 'processing':
-        return 'Processing transcript...';
+        return '전사문을 처리하는 중…';
       case 'summarizing':
-        return 'Generating summary...';
+        return '회의록을 작성하는 중…';
       case 'regenerating':
-        return 'Regenerating summary...';
+        return '회의록을 다시 작성하는 중…';
       case 'completed':
-        return 'Summary completed';
+        return '회의록 작성 완료';
       case 'error':
-        return 'Error generating summary';
+        return '회의록을 작성하지 못했습니다';
       default:
         return '';
     }
@@ -161,7 +169,7 @@ export function useSummaryGeneration({
     activeProcessIdRef.current = null;
     setSummaryError(message);
     setSummaryStatus('error');
-    toast.error(`Failed to ${isRegeneration ? 'regenerate' : 'generate'} summary`, {
+    toast.error(isRegeneration ? '회의록을 다시 작성하지 못했습니다' : '회의록을 작성하지 못했습니다', {
       description: message,
     });
     await finishGeneration(generationId, outcome);
@@ -184,7 +192,7 @@ export function useSummaryGeneration({
       } catch (error) {
         console.error('Failed to reload summary after cancellation:', error);
         await failGeneration(generationId, isRegeneration,
-          'Summary generation was cancelled, but the saved summary could not be reloaded. Please reopen this meeting.');
+          '회의록 작성을 취소했으나 이전 회의록을 불러오지 못했습니다. 이 회의를 다시 여세요.');
         return;
       }
       if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
@@ -200,8 +208,7 @@ export function useSummaryGeneration({
     }
 
     if (pollingResult.status === 'error' || pollingResult.status === 'failed') {
-      const errorMessage = pollingResult.error
-        || `Summary ${isRegeneration ? 'regeneration' : 'generation'} failed`;
+      const errorMessage = summaryErrorMessage(pollingResult.error);
       if (isRegeneration) {
         let existing: SummaryProcessResponse;
         try {
@@ -211,7 +218,7 @@ export function useSummaryGeneration({
         } catch (error) {
           console.error('Failed to reload previous summary after generation failure:', error);
           await failGeneration(generationId, isRegeneration,
-            `${errorMessage}. The saved summary could not be reloaded. Please reopen this meeting.`);
+            `${errorMessage} 이전 회의록을 불러오지 못했습니다. 이 회의를 다시 여세요.`);
           return;
         }
         if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
@@ -222,8 +229,8 @@ export function useSummaryGeneration({
           setAiSummary(restoredSummary);
           setSummaryStatus('completed');
           setSummaryError(null);
-          toast.error('Failed to regenerate summary', {
-            description: `${errorMessage}. Your previous summary has been restored.`,
+          toast.error('회의록을 다시 작성하지 못했습니다', {
+            description: `${errorMessage} 이전 회의록을 복원했습니다.`,
           });
           activeProcessIdRef.current = null;
           await finishGeneration(generationId, 'generation_error');
@@ -238,7 +245,7 @@ export function useSummaryGeneration({
       const summary = parseSummaryContent(pollingResult.data);
       if (!summary) {
         await failGeneration(generationId, isRegeneration,
-          'Summary generation completed without visible content. Please retry.',
+          '회의록 결과가 비어 있습니다. 다시 시도하세요.',
           'empty_result',
         );
         return;
@@ -253,14 +260,12 @@ export function useSummaryGeneration({
       activeProcessIdRef.current = null;
       setSummaryError(null);
       if (metadata.normalizationFallback) {
-        toast.warning('Summary generated with fallback', {
-          description: 'English normalization failed, so the original sanitized summary was kept.',
+        toast.warning('작성한 회의록을 원래 언어로 저장했습니다', {
+          description: '영어로 변환하는 단계에 실패했습니다.',
         });
       } else {
-        toast.success('Summary generated successfully!', {
-          description: metadata.reasoningStripped
-            ? 'Your meeting summary is ready. Model reasoning was filtered out of the notes.'
-            : 'Your meeting summary is ready',
+        toast.success('회의록 작성을 완료했습니다', {
+          description: metadata.reasoningStripped ? '모델의 추론 내용은 회의록에서 제외했습니다.' : undefined,
           duration: 4000,
         });
       }
@@ -276,6 +281,7 @@ export function useSummaryGeneration({
 
   // Keep polling attached across ordinary rerenders without retaining stale view callbacks.
   const pollingResultRef = useRef(handlePollingResult);
+  const startingCodex = useRef(false);
   pollingResultRef.current = handlePollingResult;
 
   useEffect(() => {
@@ -293,7 +299,7 @@ export function useSummaryGeneration({
     const status = restoredSummaryStatus(initialSummary);
     setSummaryStatus(status);
     setSummaryError(status === 'error'
-      ? initialSummary.error || 'Summary generation failed. Please retry.'
+      ? summaryErrorMessage(initialSummary.error)
       : null);
     if (status !== 'processing' || !initialSummary.start) return;
 
@@ -309,81 +315,96 @@ export function useSummaryGeneration({
     transcriptTexts,
     customPrompt = '',
     isRegeneration = false,
+    manualCodex = false,
   }: {
     transcriptText: string;
     transcriptTexts?: string[];
     customPrompt?: string;
     isRegeneration?: boolean;
+    manualCodex?: boolean;
   }) => {
-    const previousAttempt = trackedAttemptRef.current;
-    if (previousAttempt && !previousAttempt.finished) {
-      await finishGeneration(previousAttempt.generationId, 'cancelled');
+    if (modelConfig.provider === 'codex-cli') {
+      if (!manualCodex || startingCodex.current || activeProcessIdRef.current) return;
+      startingCodex.current = true;
     }
-
-    const generationId = ++generationIdRef.current;
-    activeProcessIdRef.current = null;
-    setSummaryStatus(isRegeneration ? 'regenerating' : 'processing');
-    setSummaryError(null);
-
     try {
-      if (!transcriptText.trim()) {
-        await failGeneration(generationId, isRegeneration, 'No transcript text available. Please add some text first.', 'empty_result');
-        return;
+      const previousAttempt = trackedAttemptRef.current;
+      if (previousAttempt && !previousAttempt.finished) {
+        await finishGeneration(previousAttempt.generationId, 'cancelled');
       }
 
-      const timeSinceRecording = (Date.now() - new Date(meeting.created_at).getTime()) / 60000;
-      trackedAttemptRef.current = {
-        generationId,
-        startedAt: Date.now(),
-        provider: modelConfig.provider,
-        model: modelConfig.model,
-        finished: false,
-      };
-      await Analytics.trackSummaryGenerationStarted(
-        modelConfig.provider,
-        modelConfig.model,
-        transcriptText.length,
-        timeSinceRecording,
-      );
-      if (customPrompt.trim()) {
-        await Analytics.trackCustomPromptUsed(customPrompt.trim().length);
-      }
-      toast.info(`${isRegeneration ? 'Regenerating' : 'Generating'} summary...`, {
-        description: `Using ${modelConfig.provider}/${modelConfig.model}`,
-        duration: 3000,
-      });
+      const generationId = ++generationIdRef.current;
+      activeProcessIdRef.current = null;
+      setSummaryStatus(isRegeneration ? 'regenerating' : 'processing');
+      setSummaryError(null);
 
-      const summaryLanguage = await resolveSummaryLanguage(
-        meeting.id,
-        transcriptTexts?.length ? transcriptTexts : [transcriptText],
-      );
-      if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
-        return;
-      }
+      try {
+        if (!manualCodex && !transcriptText.trim()) {
+          await failGeneration(generationId, isRegeneration, '전사문이 없습니다. 전사문을 먼저 추가하세요.', 'empty_result');
+          return;
+        }
 
-      const result = await invokeTauri<ProcessTranscriptResponse>('api_process_transcript', {
-        text: transcriptText,
-        model: modelConfig.provider,
-        modelName: modelConfig.model,
-        meetingId: meeting.id,
-        chunkSize: 40000,
-        overlap: 1000,
-        customPrompt,
-        templateId: selectedTemplate,
-        summaryLanguage,
-      });
-      const processId = result.process_id;
-      if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id) return;
-      if (generationId !== generationIdRef.current) {
-        await invokeTauri('api_cancel_summary', { meetingId: meeting.id, processId }).catch(() => {});
-        return;
-      }
-      activeProcessIdRef.current = processId;
+        const timeSinceRecording = (Date.now() - new Date(meeting.created_at).getTime()) / 60000;
+        trackedAttemptRef.current = {
+          generationId,
+          startedAt: Date.now(),
+          provider: modelConfig.provider,
+          model: modelConfig.model,
+          finished: false,
+        };
+        await Analytics.trackSummaryGenerationStarted(
+          modelConfig.provider,
+          modelConfig.model,
+          transcriptText.length,
+          timeSinceRecording,
+        );
+        if (customPrompt.trim()) {
+          await Analytics.trackCustomPromptUsed(customPrompt.trim().length);
+        }
+        toast.info(isRegeneration ? '회의록을 다시 작성하는 중입니다.' : '회의록을 작성하는 중입니다.', {
+          description: manualCodex ? 'Codex CLI' : modelConfig.model,
+          duration: 3000,
+        });
 
-      startSummaryPolling(meeting.id, processId, result =>
-        pollingResultRef.current(result, generationId, isRegeneration));
-    } catch (error) {
-      await failGeneration(generationId, isRegeneration, error instanceof Error ? error.message : 'Summary generation failed.');
+        const summaryLanguage = manualCodex ? null : await resolveSummaryLanguage(
+          meeting.id, transcriptTexts?.length ? transcriptTexts : [transcriptText],
+        );
+        if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
+          return;
+        }
+
+        const result = manualCodex
+          ? await invokeTauri<ProcessTranscriptResponse>('api_generate_codex_summary', {
+            meetingId: meeting.id,
+            requestId: crypto.randomUUID(),
+            customPrompt,
+          })
+          : await invokeTauri<ProcessTranscriptResponse>('api_process_transcript', {
+          text: transcriptText,
+          model: modelConfig.provider,
+          modelName: modelConfig.model,
+          meetingId: meeting.id,
+          chunkSize: 40000,
+          overlap: 1000,
+          customPrompt,
+          templateId: selectedTemplate,
+          summaryLanguage,
+        });
+        const processId = result.process_id;
+        if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id) return;
+        if (generationId !== generationIdRef.current) {
+          await invokeTauri('api_cancel_summary', { meetingId: meeting.id, processId }).catch(() => {});
+          return;
+        }
+        activeProcessIdRef.current = processId;
+
+        startSummaryPolling(meeting.id, processId, result =>
+          pollingResultRef.current(result, generationId, isRegeneration));
+      } catch (error) {
+        await failGeneration(generationId, isRegeneration, summaryErrorMessage(error));
+      }
+    } finally {
+      if (manualCodex) startingCodex.current = false;
     }
   }, [
     failGeneration,
@@ -428,7 +449,7 @@ export function useSummaryGeneration({
       return allData.transcripts;
     } catch (error) {
       console.error('❌ Error fetching all transcripts:', error);
-      toast.error('Failed to fetch transcripts for summary generation');
+      toast.error('회의록을 작성할 전사문을 불러오지 못했습니다.');
       return [];
     }
   }, []);
@@ -456,14 +477,19 @@ export function useSummaryGeneration({
     toast.error(message);
   }, []);
 
-  const handleGenerateSummary = useCallback(async (customPrompt: string = '') => {
+  const handleGenerateSummary = useCallback(async (customPrompt: string = '', manual: boolean = true) => {
+    if (!meeting.transcript_ready) return;
     if (isModelConfigLoading) {
-      toast.info('Loading model configuration, please wait...');
+      toast.info('요약 설정을 불러오는 중입니다.');
+      return;
+    }
+    if (modelConfig.provider === 'codex-cli') {
+      if (manual) await processSummary({ transcriptText: '', customPrompt, manualCodex: true });
       return;
     }
     const allTranscripts = await fetchAllTranscripts(meeting.id);
     if (!allTranscripts.length) {
-      showPreflightError('No transcripts available for summary');
+      showPreflightError('회의록을 작성할 전사문이 없습니다.');
       return;
     }
 
@@ -473,13 +499,13 @@ export function useSummaryGeneration({
           endpoint: modelConfig.ollamaEndpoint || null,
         });
         if (models.length === 0) {
-          showPreflightError('No Ollama models found. Please download gemma3:1b from Model Settings.');
+          showPreflightError('Ollama 모델이 없습니다. 모델 설정에서 gemma3:1b를 다운로드하세요.');
           return;
         }
       }
       if (modelConfig.provider === 'builtin-ai') {
         if (!modelConfig.model) {
-          showPreflightError('No built-in AI model selected. Please select a model in settings.');
+          showPreflightError('내장 AI 모델을 선택하지 않았습니다. 설정에서 모델을 선택하세요.');
           onOpenModelSettings?.();
           return;
         }
@@ -488,14 +514,14 @@ export function useSummaryGeneration({
           refresh: true,
         });
         if (!isReady) {
-          showPreflightError('Built-in AI model is not ready. Please check model settings.');
+          showPreflightError('내장 AI 모델이 준비되지 않았습니다. 모델 설정을 확인하세요.');
           onOpenModelSettings?.();
           return;
         }
       }
     } catch (error) {
       console.error('Failed to validate summary model:', error);
-      showPreflightError('Failed to validate summary model. Please check model settings.');
+      showPreflightError('회의록 모델을 확인하지 못했습니다. 모델 설정을 확인하세요.');
       return;
     }
 
@@ -508,6 +534,7 @@ export function useSummaryGeneration({
     fetchAllTranscripts,
     isModelConfigLoading,
     meeting.id,
+    meeting.transcript_ready,
     modelConfig,
     onOpenModelSettings,
     processSummary,
@@ -516,11 +543,16 @@ export function useSummaryGeneration({
 
   // Public API: Regenerate summary from the current saved transcript
   const handleRegenerateSummary = useCallback(async () => {
+    if (!meeting.transcript_ready) return;
+    if (modelConfig.provider === 'codex-cli') {
+      await processSummary({ transcriptText: '', isRegeneration: true, manualCodex: true });
+      return;
+    }
     const allTranscripts = await fetchAllTranscripts(meeting.id);
 
     if (!allTranscripts.length) {
       console.error('No transcripts available for regeneration');
-      toast.error('No transcripts available for summary regeneration');
+      toast.error('회의록을 다시 작성할 전사문이 없습니다.');
       return;
     }
 
@@ -528,7 +560,7 @@ export function useSummaryGeneration({
       ...buildSummaryTranscriptPayload(allTranscripts),
       isRegeneration: true
     });
-  }, [meeting.id, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary]);
+  }, [meeting.id, meeting.transcript_ready, modelConfig.provider, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary]);
 
   // Public API: Stop ongoing summary generation
   const handleStopGeneration = useCallback(async () => {
@@ -540,8 +572,8 @@ export function useSummaryGeneration({
       setSummaryStatus('idle');
       setSummaryError(null);
       await finishGeneration(generationId, 'cancelled');
-      toast.info('Summary generation stopped', {
-        description: 'You can generate a new summary anytime',
+      toast.info('회의록 작성을 중지했습니다', {
+        description: '언제든지 새 회의록을 작성할 수 있습니다.',
         duration: 3000,
       });
       return;
@@ -562,13 +594,13 @@ export function useSummaryGeneration({
         setSummaryStatus('idle');
         setSummaryError(null);
         await finishGeneration(generationId, 'cancelled');
-        toast.info('Summary generation stopped', {
-          description: 'You can generate a new summary anytime',
+        toast.info('회의록 작성을 중지했습니다', {
+          description: '언제든지 새 회의록을 작성할 수 있습니다.',
           duration: 3000,
         });
       } else if (activeProcessIdRef.current === processId) {
-        toast.info('Summary is already finishing', {
-          description: 'Waiting for the latest result.',
+        toast.info('회의록 작성이 마무리되는 중입니다', {
+          description: '최신 결과를 기다리고 있습니다.',
         });
       }
     } catch (error) {
@@ -577,8 +609,8 @@ export function useSummaryGeneration({
         generationId === generationIdRef.current
         && activeProcessIdRef.current === processId
       ) {
-        toast.error('Failed to stop summary generation', {
-          description: 'Generation is still running; waiting for its latest status.',
+        toast.error('회의록 작성을 중지하지 못했습니다', {
+          description: '회의록 작성이 진행 중입니다. 최신 상태를 기다리고 있습니다.',
         });
       }
     }

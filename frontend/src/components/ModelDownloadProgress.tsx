@@ -35,16 +35,16 @@ export function ModelDownloadProgress({ status, modelName, onCancel }: ModelDown
           />
         </div>
         <div className="flex justify-between text-xs text-blue-700 mt-1">
-          <span>{Math.round(progress)}% complete</span>
+          <span>{Math.round(progress)}% 완료</span>
           {!isCompleted && (
-            <span className="animate-pulse">Downloading...</span>
+            <span className="animate-pulse">다운로드 중…</span>
           )}
         </div>
       </div>
       
       {isCompleted && (
         <div className="mt-2 text-xs text-green-700">
-          ✓ Download completed, loading model...
+          다운로드가 끝났습니다. 모델을 불러오는 중…
         </div>
       )}
     </div>
@@ -114,15 +114,15 @@ export function DownloadSummary({ totalModels, downloadedModels, totalSizeMb }: 
     <div className="bg-gray-50 rounded-lg p-3 text-sm">
       <div className="flex items-center justify-between">
         <span className="text-gray-700">
-          📦 {downloadedModels} of {totalModels} models available
+          전체 {totalModels}개 중 {downloadedModels}개 사용 가능
         </span>
         <span className="text-gray-600">
-          💾 {formatSize(totalSizeMb)} total
+          총 {formatSize(totalSizeMb)}
         </span>
       </div>
       {downloadedModels > 0 && (
         <div className="mt-1 text-xs text-green-600">
-          ✓ Models run locally - no internet required for transcription
+          모델을 내려받으면 인터넷 연결 없이 전사할 수 있습니다.
         </div>
       )}
     </div>

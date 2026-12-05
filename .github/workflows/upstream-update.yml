@@ -1,0 +1,152 @@
+name: Official Meetily update
+
+on:
+  schedule:
+    - cron: '27 18 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: official-meetily-update
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'tepero80/meetily-ko' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      candidate: ${{ steps.prepare.outputs.candidate }}
+      sha: ${{ steps.prepare.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEETILY_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node scripts/upstream-github.mjs prepare
+
+  build:
+    name: Build exact Windows candidate
+    needs: prepare
+    if: needs.prepare.outputs.sha != ''
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      installerSha256: ${{ steps.build.outputs.installerSha256 }}
+    steps:
+      - name: Check out trusted validation
+        uses: actions/checkout@v4
+        with:
+          path: trusted
+          persist-credentials: false
+      - name: Check out the exact merge candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - id: build
+        shell: pwsh
+        env:
+          MEETILY_CANDIDATE_SHA: ${{ needs.prepare.outputs.sha }}
+        run: ./trusted/scripts/windows-validation/build-candidate.ps1 -Candidate ./candidate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meetily-installer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/meetily-candidate-installer/meetily-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows install, Korean UI, existing data, Whisper, and manual Codex
+    needs: [prepare, build]
+    runs-on: windows-2022
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: meetily-installer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: installer
+      # The pinned action installs the virtual audio driver only in this disposable VM.
+      - uses: AlekseyMartynov/action-vbcable-win@6ec0facd8780f0f463d7dc2fcfd630e06eb1fc0b
+      - name: Install and verify on a separate runner
+        shell: pwsh
+        env:
+          MEETILY_CANDIDATE_SHA: ${{ needs.prepare.outputs.sha }}
+          MEETILY_EXPECTED_INSTALLER_SHA256: ${{ needs.build.outputs.installerSha256 }}
+          MEETILY_WHISPER_MAX_CER: ${{ vars.MEETILY_WHISPER_MAX_CER }}
+          MEETILY_TEST_RECORDING_MIC: ${{ vars.MEETILY_TEST_RECORDING_MIC || 'CABLE Output (VB-Audio Virtual Cable)' }}
+          MEETILY_TEST_RECORDING_SYSTEM: ${{ vars.MEETILY_TEST_RECORDING_SYSTEM || 'Speakers (VB-Audio Virtual Cable)' }}
+        run: ./scripts/windows-validation/run-installed-checks.ps1 -Installer ./installer/meetily-setup.exe
+      - name: Upload Windows evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: meetily-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/meetily-windows-evidence
+          if-no-files-found: error
+          retention-days: 14
+
+  finish:
+    name: Verify evidence and promote
+    needs: [prepare, build, windows]
+    if: always() && needs.prepare.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download evidence from this run and attempt
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: meetily-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence
+      - name: Require all four checks and a protected current target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEETILY_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MEETILY_CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          MEETILY_EXPECTED_INSTALLER_SHA256: ${{ needs.build.outputs.installerSha256 }}
+          MEETILY_WINDOWS_RESULT: ${{ needs.windows.result }}
+          MEETILY_EVIDENCE: evidence
+          MEETILY_STATUS_APP_ID: ${{ vars.MEETILY_UPSTREAM_STATUS_APP_ID }}
+          MEETILY_AUTO_MERGE: ${{ vars.MEETILY_UPSTREAM_AUTO_MERGE }}
+          MEETILY_RULESET_INSPECTION_TOKEN: ${{ secrets.MEETILY_RULESET_INSPECTION_TOKEN }}
+        run: node scripts/upstream-github.mjs finish

@@ -373,7 +373,8 @@ impl RecordingManager {
 
         // CRITICAL: Force pipeline to flush ALL accumulated audio before stopping
         debug!("💨 Forcing pipeline to flush accumulated audio immediately");
-        if let Err(e) = self.pipeline_manager.force_flush_and_stop().await {
+        let flush_result = self.pipeline_manager.force_flush_and_stop().await;
+        if let Err(ref e) = flush_result {
             error!("Error during force flush: {}", e);
         }
 
@@ -382,10 +383,7 @@ impl RecordingManager {
         self.state.cleanup();
 
         info!("✅ Recording streams stopped with immediate flush completed");
-        #[cfg(target_os = "linux")]
-        return stream_result;
-        #[cfg(not(target_os = "linux"))]
-        Ok(())
+        stream_result.and(flush_result)
     }
 
     /// Save recording after transcription is complete
@@ -543,8 +541,8 @@ impl RecordingManager {
     }
 
     /// Add a structured transcript segment to be saved later
-    pub fn add_transcript_segment(&self, segment: super::recording_saver::TranscriptSegment) {
-        self.recording_saver.add_transcript_segment(segment);
+    pub(super) fn transcript_collector(&self) -> super::recording_saver::RecordingTranscriptCollector {
+        self.recording_saver.transcript_collector()
     }
 
     /// Add a transcript chunk to be saved later (legacy method)

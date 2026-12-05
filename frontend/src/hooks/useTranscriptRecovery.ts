@@ -188,8 +188,8 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         await applyPinnedSummaryLanguageToMeeting(savedMeetingId);
       } catch (error) {
         console.warn('Failed to apply pinned summary language to recovered meeting:', error);
-        toast.warning('Could not apply default summary language', {
-          description: 'The recovered meeting was saved, but the default summary language was not applied.',
+        toast.warning('기본 회의록 언어를 적용하지 못했습니다.', {
+          description: '복구한 회의는 저장되었습니다. 회의를 열어 회의록 언어를 선택하세요.',
         });
       }
 

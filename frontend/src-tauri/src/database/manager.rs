@@ -133,6 +133,8 @@ impl DatabaseManager {
     pub async fn import_legacy_database(
         app_handle: &tauri::AppHandle,
         legacy_db_path: &str,
+        recordings_root: Option<&str>,
+        allow_missing_recordings: bool,
     ) -> Result<Self> {
         let app_data_dir = app_handle
             .path()
@@ -141,6 +143,21 @@ impl DatabaseManager {
 
         if !app_data_dir.exists() {
             fs::create_dir_all(&app_data_dir).map_err(|e| sqlx::Error::Io(e))?;
+        }
+
+        if app_data_dir.join("meeting_minutes.sqlite").exists() {
+            return Err(sqlx::Error::Protocol("기존 Meetily KO 데이터베이스가 이미 있습니다.".into()));
+        }
+
+        let source = Path::new(legacy_db_path);
+        if source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("sqlite")) {
+            super::profile_import::import_community_profile(
+                source,
+                recordings_root.map(Path::new),
+                &app_data_dir,
+                allow_missing_recordings,
+            ).await?;
+            return Self::new_from_app_handle(app_handle).await;
         }
 
         // Copy legacy database to app data directory as meeting_minutes.db

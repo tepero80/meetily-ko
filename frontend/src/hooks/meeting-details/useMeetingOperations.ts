@@ -16,7 +16,7 @@ export function useMeetingOperations({
       await invokeTauri('open_meeting_folder', { meetingId: meeting.id });
     } catch (error) {
       console.error('Failed to open meeting folder:', error);
-      toast.error(error as string || 'Failed to open recording folder');
+      toast.error('녹음 폴더를 열지 못했습니다. 폴더가 여전히 있는지 확인하세요.');
     }
   }, [meeting.id]);
 

@@ -12,8 +12,12 @@ interface OnboardingFlowProps {
 }
 
 export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
-  const { currentStep } = useOnboarding();
+  const { currentStep, completed, isLoadingStatus } = useOnboarding();
   const [isMac, setIsMac] = React.useState(false);
+
+  useEffect(() => {
+    if (completed) onComplete();
+  }, [completed, onComplete]);
 
   useEffect(() => {
     // Check if running on macOS
@@ -30,6 +34,10 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     };
     checkPlatform();
   }, []);
+
+  if (isLoadingStatus) {
+    return <div className="grid min-h-screen place-items-center" role="status">초기 설정을 확인하는 중…</div>;
+  }
 
   // 4-Step Onboarding Flow (System-Recommended Models):
   // Step 1: Welcome - Introduce Meetily features

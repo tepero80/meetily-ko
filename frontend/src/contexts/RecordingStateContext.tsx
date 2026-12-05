@@ -159,7 +159,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           console.log('[RecordingStateContext] Recording starting event');
           setState(prev => prev.status === RecordingStatus.RECORDING
             ? prev
-            : { ...prev, status: RecordingStatus.STARTING, statusMessage: 'Starting recording...' });
+            : { ...prev, status: RecordingStatus.STARTING, statusMessage: '녹음을 시작하는 중…' });
         });
         unsubscribers.push(unlistenStarting);
 
@@ -167,7 +167,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           if (payload.stage !== 'stopping_audio') return;
           setState(prev => (prev.status === RecordingStatus.RECORDING ||
             (prev.status === RecordingStatus.IDLE && prev.isRecording))
-            ? { ...prev, status: RecordingStatus.STOPPING, statusMessage: 'Stopping recording...' }
+            ? { ...prev, status: RecordingStatus.STOPPING, statusMessage: '녹음을 종료하는 중…' }
             : prev);
         });
         unsubscribers.push(unlistenShutdown);
@@ -189,7 +189,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
             return {
               ...prev,
               status: newStatus,
-              statusMessage: newStatus === RecordingStatus.STOPPING ? 'Stopping recording...' : prev.statusMessage,
+              statusMessage: newStatus === RecordingStatus.STOPPING ? '녹음을 종료하는 중…' : prev.statusMessage,
               isRecording: false,
               isPaused: false,
               isActive: false,
@@ -243,8 +243,12 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     let unlisten: (() => void) | undefined;
     listen<{ error: boolean; message: string }>('linux-audio-notice', ({ payload }) => {
       if (cancelled) return;
-      if (payload.error) toast.error(payload.message, { duration: 8000 });
-      else toast.info(payload.message, { duration: 6000 });
+      if (payload.error) {
+        console.error('Linux audio setup failed:', payload.message);
+        toast.error('시스템 오디오를 준비하지 못했습니다. 오디오 설정을 확인하세요.', { duration: 8000 });
+      } else {
+        toast.info('시스템 오디오 장치 설정이 변경되었습니다.', { duration: 6000 });
+      }
     }).then(fn => { if (cancelled) fn(); else unlisten = fn; }).catch(console.error);
     return () => { cancelled = true; unlisten?.(); };
   }, []);
@@ -288,7 +292,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           // selected mic that wasn't available at start (backend fell back to
           // the default). Copy is worded to be accurate for both.
           toast.info(
-            `Microphone switched to ${label} for this meeting.`,
+            `이 회의의 마이크를 ${label}(으)로 바꿨습니다.`,
             { duration: 6000 }
           );
         });
@@ -303,7 +307,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           // available" — expected, not an error worth a toast.
           if (isRecordingRef.current) {
             toast.error(
-              `Microphone fallback failed for ${label}: ${error}`,
+              `마이크 ${label}(으)로 전환하지 못했습니다.`,
               { duration: 8000 }
             );
           }
@@ -316,7 +320,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           // Fires at recording start, before isRecording flips true, so this
           // is intentionally NOT gated by isRecordingRef.
           toast.error(
-            'No microphone available — recording system audio only.',
+            '사용할 수 있는 마이크가 없어 시스템 오디오만 녹음합니다.',
             { duration: 8000 }
           );
         });
@@ -330,7 +334,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           // mic-swap-failed so a stale event after Stop doesn't alarm the user.
           if (isRecordingRef.current) {
             toast.error(
-              `Microphone '${label}' could not be recovered — recording continues without a microphone. Stop and restart to fix.`,
+              `마이크 ${label}의 연결을 복구하지 못했습니다. 마이크 없이 녹음을 계속합니다. 녹음을 종료하고 다시 시작하세요.`,
               { duration: 10000 }
             );
           }

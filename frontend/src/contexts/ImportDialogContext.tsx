@@ -27,8 +27,8 @@ export function ImportDialogProvider({ children, onOpen }: ImportDialogProviderP
   const openImportDialog = useCallback((filePath?: string | null) => {
     // Gate: Check beta feature flag before opening dialog
     if (!betaFeatures.importAndRetranscribe) {
-      toast.error('Beta feature disabled', {
-        description: 'Enable "Import Audio & Retranscribe" in Settings > Beta to use this feature.'
+      toast.error('베타 기능이 꺼져 있습니다', {
+        description: '설정의 베타 탭에서 오디오 가져오기와 다시 전사를 켜세요.'
       });
       return;
     }

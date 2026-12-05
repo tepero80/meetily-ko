@@ -123,12 +123,12 @@ export default function Home() {
       const result = await recoverMeeting(meetingId);
 
       if (result.success) {
-        toast.success('Meeting recovered successfully!', {
+        toast.success('회의를 복구했습니다.', {
           description: result.audioRecoveryStatus?.status === 'success'
-            ? 'Transcripts and audio recovered'
-            : 'Transcripts recovered (no audio available)',
+            ? '전사문과 녹음 파일을 복구했습니다.'
+            : '전사문을 복구했습니다. 녹음 파일을 찾지 못했습니다.',
           action: result.meetingId ? {
-            label: 'View Meeting',
+            label: '회의 열기',
             onClick: () => {
               router.push(`/meeting-details?id=${result.meetingId}`);
             }
@@ -152,8 +152,9 @@ export default function Home() {
         }
       }
     } catch (error) {
-      toast.error('Failed to recover meeting', {
-        description: error instanceof Error ? error.message : 'Unknown error occurred',
+      console.error('Failed to recover meeting:', error);
+      toast.error('회의를 복구하지 못했습니다', {
+        description: '녹음 파일과 저장 공간을 확인하고 다시 시도하세요.',
       });
       throw error;
     }

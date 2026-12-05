@@ -146,17 +146,14 @@ export function useModelConfiguration({ serverAddress }: UseModelConfigurationPr
       const { emit } = await import('@tauri-apps/api/event');
       await emit('model-config-updated', payload);
 
-      toast.success("Summary settings Saved successfully");
+      toast.success("회의록 설정을 저장했습니다.");
 
       await Analytics.trackSettingsChanged('model_config', `${payload.provider}_${payload.model}`);
     } catch (error) {
       console.error('Failed to save model config:', error);
-      toast.error("Failed to save summary settings", { description: String(error) });
-      if (error instanceof Error) {
-        setError(error.message);
-      } else {
-        setError('Failed to save model config: Unknown error');
-      }
+      const message = '회의록 설정을 저장하지 못했습니다. 잠시 후 다시 시도하세요.';
+      toast.error(message);
+      setError(message);
     }
   }, [modelConfig]);
 

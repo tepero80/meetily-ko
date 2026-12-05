@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { LegacyDatabaseImport } from '@/components/DatabaseImport/LegacyDatabaseImport';
 import type { PermissionStatus, OnboardingPermissions } from '@/types/onboarding';
 import { resolveOnboardingSummaryModelStatus } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
@@ -37,6 +38,8 @@ interface ParakeetProgressInfo {
 
 interface OnboardingContextType {
   currentStep: number;
+  completed: boolean;
+  isLoadingStatus: boolean;
   parakeetDownloaded: boolean;
   parakeetProgress: number;
   parakeetProgressInfo: ParakeetProgressInfo;
@@ -77,6 +80,7 @@ const OnboardingContext = createContext<OnboardingContextType | undefined>(undef
 export function OnboardingProvider({ children }: { children: React.ReactNode }) {
   const [currentStep, setCurrentStep] = useState(1);
   const [completed, setCompleted] = useState(false);
+  const [isLoadingStatus, setIsLoadingStatus] = useState(true);
   const [parakeetDownloaded, setParakeetDownloaded] = useState(false);
   const [parakeetProgress, setParakeetProgress] = useState(0);
   const [parakeetProgressInfo, setParakeetProgressInfo] = useState<ParakeetProgressInfo>({
@@ -96,6 +100,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   const [selectedSummaryModel, setSelectedSummaryModel] = useState<string>('');
   const [recommendedSummaryModel, setRecommendedSummaryModel] = useState<string>('');
   const [databaseExists, setDatabaseExists] = useState(false);
+  const [showProfileImport, setShowProfileImport] = useState(false);
   const [isBackgroundDownloading, setIsBackgroundDownloading] = useState(false);
 
   // Permissions state
@@ -149,7 +154,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
   // Load status on mount and initialize database
   useEffect(() => {
-    loadOnboardingStatus();
+    void loadOnboardingStatus().finally(() => setIsLoadingStatus(false));
     checkDatabaseStatus();
     initializeDatabaseInBackground();
   }, []);
@@ -163,6 +168,11 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       if (!isFirstLaunch) {
         console.log('[OnboardingContext] Database exists, skipping initialization');
         setDatabaseExists(true);
+        return;
+      }
+
+      if (navigator.platform?.toLowerCase().startsWith('win')) {
+        setShowProfileImport(true);
         return;
       }
 
@@ -222,7 +232,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
     // Don't auto-save if completed (to avoid overwriting completion status)
     // Also don't auto-save if we are currently in the process of completing
-    if (completed || isCompletingRef.current) return;
+    if (isLoadingStatus || completed || isCompletingRef.current) return;
 
     saveTimeoutRef.current = setTimeout(() => {
       saveOnboardingStatus();
@@ -231,7 +241,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     return () => {
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
-  }, [currentStep, parakeetDownloaded, summaryModelDownloaded, completed]);
+  }, [isLoadingStatus, currentStep, parakeetDownloaded, summaryModelDownloaded, completed]);
 
   // Listen to Parakeet download progress
   useEffect(() => {
@@ -479,27 +489,8 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         saveTimeoutRef.current = undefined;
       }
 
-      let modelToSave = selectedSummaryModel;
-      if (!modelToSave) {
-        modelToSave = await invoke<string>('builtin_ai_get_recommended_model');
-        setSelectedSummaryModel(modelToSave);
-      }
-
-      const selectedModelReady = await invoke<boolean>('builtin_ai_is_model_ready', {
-        modelName: modelToSave,
-        refresh: true,
-      });
-      setSummaryModelDownloaded(selectedModelReady);
-      if (!selectedModelReady) {
-        requestSummaryModelDownload(modelToSave);
-      }
-
-      // Onboarding always uses builtin-ai with selected model
-      await invoke('complete_onboarding', {
-        model: modelToSave,
-      });
+      await invoke('complete_onboarding', { model: 'default' });
       setCompleted(true);
-      console.log('[OnboardingContext] Onboarding completed with model:', modelToSave);
 
       // Reset the flag so subsequent state updates can be saved
       isCompletingRef.current = false;
@@ -612,6 +603,8 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     <OnboardingContext.Provider
       value={{
         currentStep,
+        completed,
+        isLoadingStatus,
         parakeetDownloaded,
         parakeetProgress,
         parakeetProgressInfo,
@@ -639,6 +632,9 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       }}
     >
       {children}
+      {showProfileImport && (
+        <LegacyDatabaseImport isOpen onComplete={() => window.location.reload()} />
+      )}
     </OnboardingContext.Provider>
   );
 }

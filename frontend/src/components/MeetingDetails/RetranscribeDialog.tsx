@@ -21,6 +21,7 @@ import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { LANGUAGES } from '@/constants/languages';
+import { koreanLanguageName } from '@/lib/korean-display';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 import Analytics from '@/lib/analytics';
 
@@ -154,7 +155,7 @@ export function RetranscribeDialog({
 
             setIsProcessing(false);
             toast.success(
-              `Retranscription complete! ${event.payload.segments_count} segments created.`
+              `다시 전사를 완료했습니다. 전사 구간 ${event.payload.segments_count}개를 저장했습니다.`
             );
             onCompleteRef.current?.();
             onOpenChangeRef.current(false);
@@ -176,7 +177,7 @@ export function RetranscribeDialog({
             await Analytics.trackError('enhance_transcript_failed', event.payload.error);
 
             setIsProcessing(false);
-            setError(event.payload.error);
+            setError('오디오를 다시 전사하지 못했습니다. 녹음 파일과 전사 모델을 확인하세요.');
           }
         }
       );
@@ -198,7 +199,7 @@ export function RetranscribeDialog({
 
   const handleStartRetranscription = async () => {
     if (!meetingFolderPath) {
-      setError('Meeting folder path not available');
+      setError('이 회의의 녹음 폴더를 찾을 수 없습니다.');
       return;
     }
 
@@ -224,7 +225,7 @@ export function RetranscribeDialog({
     } catch (err: any) {
       setIsProcessing(false);
       const errorMsg = typeof err === 'string' ? err : (err?.message || String(err));
-      setError(errorMsg);
+      setError('다시 전사를 시작하지 못했습니다. 녹음 파일과 전사 모델을 확인하세요.');
 
       await Analytics.trackError('enhance_transcript_failed', errorMsg);
     }
@@ -236,7 +237,7 @@ export function RetranscribeDialog({
         await invoke('cancel_retranscription_command');
         setIsProcessing(false);
         setProgress(null);
-        toast.info('Retranscription cancelled');
+        toast.info('재전사를 취소했습니다');
       } catch (err) {
         console.error('Failed to cancel retranscription:', err);
       }
@@ -276,26 +277,26 @@ export function RetranscribeDialog({
             {isProcessing ? (
               <>
                 <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-                Retranscribing...
+                다시 전사하는 중…
               </>
             ) : error ? (
               <>
                 <AlertCircle className="h-5 w-5 text-red-600" />
-                Retranscription Failed
+                재전사하지 못했습니다
               </>
             ) : (
               <>
                 <RefreshCw className="h-5 w-5 text-blue-600" />
-                Retranscribe Meeting
+                회의 다시 전사
               </>
             )}
           </DialogTitle>
           <DialogDescription>
             {isProcessing
-              ? progress?.message || 'Processing audio...'
+              ? progress?.message || '오디오를 처리하는 중…'
               : error
-                ? 'An error occurred during retranscription'
-                : 'Re-process the audio with different language settings'}
+                ? '오류가 발생했습니다. during retranscription'
+                : '다른 언어 설정으로 오디오를 다시 전사하세요.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -305,32 +306,32 @@ export function RetranscribeDialog({
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
                   <Globe className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">Language</span>
+                  <span className="text-sm font-medium">언어</span>
                 </div>
                 <Select value={selectedLang} onValueChange={setSelectedLang}>
                   <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Select language" />
+                    <SelectValue placeholder="언어 선택" />
                   </SelectTrigger>
                   <SelectContent className="max-h-60">
                     {LANGUAGES.map((lang) => (
                       <SelectItem key={lang.code} value={lang.code}>
-                        {lang.name}
+                        {koreanLanguageName(lang.code, lang.name)}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  Select a specific language to improve accuracy, or use auto-detect
+                  언어를 직접 선택하거나 자동 감지를 사용할 수 있습니다.
                 </p>
               </div>
             ) : (
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
                   <Globe className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">Language</span>
+                  <span className="text-sm font-medium">언어</span>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Language selection isn't supported for Parakeet. It always uses automatic detection.
+                  Parakeet은 언어를 자동으로 감지합니다.
                 </p>
               </div>
             )
@@ -340,11 +341,11 @@ export function RetranscribeDialog({
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm font-medium">Model</span>
+                <span className="text-sm font-medium">모델</span>
               </div>
               <Select value={selectedModelKey} onValueChange={setSelectedModelKey} disabled={loadingModels}>
                 <SelectTrigger className="w-full">
-                  <SelectValue placeholder={loadingModels ? "Loading models..." : "Select model"} />
+                  <SelectValue placeholder={loadingModels ? "모델을 불러오는 중…" : "모델 선택"} />
                 </SelectTrigger>
                 <SelectContent>
                   {availableModels.map((model) => (
@@ -355,7 +356,7 @@ export function RetranscribeDialog({
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                Choose a transcription model
+                전사 모델 선택
               </p>
             </div>
           )}
@@ -391,7 +392,7 @@ export function RetranscribeDialog({
           {!isProcessing && !error && (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Cancel
+                취소
               </Button>
               <Button
                 onClick={handleStartRetranscription}
@@ -399,20 +400,20 @@ export function RetranscribeDialog({
                 disabled={!meetingFolderPath}
               >
                 <RefreshCw className="h-4 w-4 mr-2" />
-                Start Retranscription
+                다시 전사하기
               </Button>
             </>
           )}
           {isProcessing && (
             <Button variant="outline" onClick={handleCancel}>
               <X className="h-4 w-4 mr-2" />
-              Cancel
+              취소
             </Button>
           )}
           {error && (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Close
+                닫기
               </Button>
               <Button
                 onClick={() => {
@@ -421,7 +422,7 @@ export function RetranscribeDialog({
                 }}
                 variant="outline"
               >
-                Try Again
+                다시 시도
               </Button>
             </>
           )}

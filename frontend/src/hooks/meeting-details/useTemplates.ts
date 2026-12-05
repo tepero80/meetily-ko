@@ -32,8 +32,8 @@ export function useTemplates() {
   // Handle template selection
   const handleTemplateSelection = useCallback((templateId: string, templateName: string) => {
     setSelectedTemplate(templateId);
-    toast.success('Template selected', {
-      description: `Using "${templateName}" template for summary generation`,
+    toast.success('서식을 선택했습니다.', {
+      description: `회의록에 ‘${templateName}’ 서식을 사용합니다.`,
     });
     Analytics.trackFeatureUsed('template_selected');
   }, []);

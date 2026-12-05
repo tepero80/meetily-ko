@@ -6,6 +6,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::manager::DatabaseManager;
 use crate::state::AppState;
 
+static DATABASE_INIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[derive(Serialize)]
 pub struct DatabaseCheckResult {
     pub exists: bool,
@@ -22,16 +24,19 @@ pub async fn check_first_launch(app: AppHandle) -> Result<bool, String> {
 
 /// Open a dialog to select a folder or file for legacy database import
 #[tauri::command]
-pub async fn select_legacy_database_path(app: AppHandle) -> Result<Option<String>, String> {
+pub async fn select_legacy_database_path(app: AppHandle, recordings: Option<bool>) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
 
     info!("Opening dialog to select legacy database location");
 
-    let file_path = app
-        .dialog()
-        .file()
-        .add_filter("Database Files", &["db"])
-        .blocking_pick_file();
+    let dialog = app.dialog().file();
+    let file_path = if recordings == Some(true) {
+        dialog.set_title("녹음 복사본 폴더 선택").blocking_pick_folder()
+    } else {
+        dialog.set_title("Meetily 데이터베이스 복사본 선택")
+            .add_filter("데이터베이스 파일", &["sqlite", "db"])
+            .blocking_pick_file()
+    };
 
     if let Some(path) = file_path {
         let path_str = path.to_string();
@@ -53,7 +58,7 @@ pub async fn detect_legacy_database(selected_path: String) -> Result<Option<Stri
     // Case 1: User selected the .db file directly
     if path.is_file() {
         if let Some(extension) = path.extension() {
-            if extension == "db" {
+            if extension.eq_ignore_ascii_case("db") || extension.eq_ignore_ascii_case("sqlite") {
                 info!("Direct .db file selected: {}", selected_path);
                 return Ok(Some(selected_path));
             }
@@ -62,6 +67,10 @@ pub async fn detect_legacy_database(selected_path: String) -> Result<Option<Stri
 
     // Case 2: User selected directory containing meeting_minutes.db
     if path.is_dir() {
+        let sqlite = path.join("meeting_minutes.sqlite");
+        if sqlite.is_file() {
+            return Ok(Some(sqlite.to_string_lossy().into_owned()));
+        }
         let direct_db = path.join("meeting_minutes.db");
         if direct_db.exists() && direct_db.is_file() {
             let db_path = direct_db.to_string_lossy().to_string();
@@ -146,18 +155,32 @@ pub async fn check_homebrew_database(path: String) -> Result<Option<DatabaseChec
 pub async fn import_and_initialize_database(
     app: AppHandle,
     legacy_db_path: String,
+    recordings_root: Option<String>,
+    allow_missing_recordings: Option<bool>,
 ) -> Result<(), String> {
+    let _guard = DATABASE_INIT.lock().await;
+    if app.try_state::<AppState>().is_some() {
+        return Err("데이터베이스가 이미 초기화되었습니다. 기존 데이터는 유지됩니다.".into());
+    }
     info!(
         "Starting import of legacy database from: {}",
         legacy_db_path
     );
 
     // Import and get initialized manager
-    let db_manager = DatabaseManager::import_legacy_database(&app, &legacy_db_path)
+    let db_manager = DatabaseManager::import_legacy_database(
+        &app,
+        &legacy_db_path,
+        recordings_root.as_deref(),
+        allow_missing_recordings.unwrap_or(false),
+    )
         .await
         .map_err(|e| {
             error!("Failed to import legacy database: {}", e);
-            format!("Failed to import database: {}", e)
+            match e {
+                sqlx::Error::Protocol(message) => message,
+                _ => "가져오지 못했습니다. Meetily 커뮤니티판 v0.5.0 복사본인지, 파일을 읽을 수 있는지, 디스크 공간이 충분한지 확인하세요.".into(),
+            }
         })?;
 
     // Update app state with the new manager
@@ -166,8 +189,9 @@ pub async fn import_and_initialize_database(
     info!("Legacy database imported and initialized successfully");
 
     // Emit event to notify frontend that database is ready
-    app.emit("database-initialized", ())
-        .map_err(|e| format!("Failed to emit database-initialized event: {}", e))?;
+    if let Err(error) = app.emit("database-initialized", ()) {
+        error!("Failed to emit database-initialized event: {}", error);
+    }
 
     Ok(())
 }
@@ -175,6 +199,10 @@ pub async fn import_and_initialize_database(
 /// Initialize a fresh database (for users who don't want to import)
 #[tauri::command]
 pub async fn initialize_fresh_database(app: AppHandle) -> Result<(), String> {
+    let _guard = DATABASE_INIT.lock().await;
+    if app.try_state::<AppState>().is_some() {
+        return Ok(());
+    }
     info!("Initializing fresh database");
 
     let db_manager = DatabaseManager::new_from_app_handle(&app)

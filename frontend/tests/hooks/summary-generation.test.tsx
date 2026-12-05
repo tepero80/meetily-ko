@@ -31,7 +31,7 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   if (command === 'api_get_summary') return getSummary(args!.meetingId as string);
   if (command === 'api_get_meeting_transcripts') return { transcripts: [{ text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1 };
   if (command === 'get_ollama_models') return [{ name: 'test' }];
-  if (command === 'api_process_transcript') return startProcess();
+  if (command === 'api_process_transcript' || command === 'api_generate_codex_summary') return startProcess();
   if (command === 'api_cancel_summary') return { cancelled: true };
   throw new Error(`Unexpected command: ${command}`);
 });
@@ -49,15 +49,16 @@ const response = (overrides: Partial<SummaryProcessResponse> = {}): SummaryProce
   data: null, error: null, meetingName: 'Meeting A', ...overrides,
 });
 let configuredModel = 'test';
+let configuredProvider: 'ollama' | 'codex-cli' = 'ollama';
 let state: ReturnType<typeof useSummaryGeneration>;
-function Status({ initialSummary, meetingId = 'meeting-a' }: {
-  initialSummary: SummaryProcessResponse; meetingId?: string;
+function Status({ initialSummary, meetingId = 'meeting-a', transcriptReady = true }: {
+  initialSummary: SummaryProcessResponse; meetingId?: string; transcriptReady?: boolean;
 }) {
   const [summary, setAiSummary] = useState<MeetingSummary | null>(() => parseSummaryContent(initialSummary.data));
   const [title, updateMeetingTitle] = useState('Original title');
   state = useSummaryGeneration({
-    meeting: { id: meetingId, created_at: '2026-09-01T00:00:00Z' },
-    transcripts: [], modelConfig: { provider: 'ollama', model: configuredModel, whisperModel: 'base' },
+    meeting: { id: meetingId, created_at: '2026-09-01T00:00:00Z', transcript_ready: transcriptReady },
+    transcripts: [], modelConfig: { provider: configuredProvider, model: configuredModel, whisperModel: 'base' },
     isModelConfigLoading: false, selectedTemplate: 'daily_standup',
     setAiSummary, updateMeetingTitle, initialSummary,
   });
@@ -77,6 +78,7 @@ beforeEach(() => {
   });
   renderer = undefined as unknown as ReactTestRenderer;
   configuredModel = 'test';
+  configuredProvider = 'ollama';
   timers.clear(); notify.mockClear(); trackCompletion.mockClear(); invoke.mockClear();
   getSummary = async () => response();
   startProcess = async () => ({ process_id: 'attempt-a' });
@@ -92,9 +94,9 @@ afterEach(async () => {
   if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
   else Reflect.deleteProperty(globalThis, 'document');
 });
-async function show(initialSummary: SummaryProcessResponse | null, meetingId = 'meeting-a') {
+async function show(initialSummary: SummaryProcessResponse | null, meetingId = 'meeting-a', transcriptReady = true) {
   await act(async () => {
-    const view = <SidebarProvider>{initialSummary && <Status key={meetingId} initialSummary={initialSummary} meetingId={meetingId} />}</SidebarProvider>;
+    const view = <SidebarProvider>{initialSummary && <Status key={meetingId} initialSummary={initialSummary} meetingId={meetingId} transcriptReady={transcriptReady} />}</SidebarProvider>;
     if (renderer) renderer.update(view); else renderer = create(view);
   });
 }
@@ -104,12 +106,45 @@ async function tick() {
 }
 
 describe('summary state restored when returning to a meeting', () => {
+  test.each(['codex-cli', 'ollama'] as const)('blocks all %s starts while the transcript is unfinished', async (provider) => {
+    configuredProvider = provider;
+    await show(response({ status: 'idle', start: null }), 'meeting-a', false);
+
+    await act(async () => {
+      await state.handleGenerateSummary();
+      await state.handleGenerateSummary('', false);
+      await state.handleRegenerateSummary();
+    });
+
+    expect(invoke.mock.calls.filter(([command]) =>
+      ['api_generate_codex_summary', 'api_process_transcript', 'api_get_meeting_transcripts'].includes(command),
+    )).toHaveLength(0);
+  });
+
+  test('Codex requires a manual request, coalesces overlapping starts and restores saved Korean notes', async () => {
+    configuredProvider = 'codex-cli';
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary('', false));
+    const codexCalls = () => invoke.mock.calls.filter(([command]) => command === 'api_generate_codex_summary');
+    expect(codexCalls()).toHaveLength(0);
+    await act(async () => {
+      await Promise.all([state.handleGenerateSummary(), state.handleGenerateSummary()]);
+    });
+    expect(codexCalls()).toHaveLength(1);
+    expect(codexCalls()[0]?.[1]).toMatchObject({ meetingId: 'meeting-a', requestId: expect.any(String) });
+    expect(invoke.mock.calls.some(([command]) => command === 'api_process_transcript')).toBe(false);
+    await show(null);
+    await show(response({ status: 'completed', data: { markdown: '한국어 회의록' } }));
+    expect(text()).toContain('한국어 회의록');
+    expect(codexCalls()).toHaveLength(1);
+  });
   test('repeated recovery read failures end regeneration and retain visible notes', async () => {
     await show(response({ data: { markdown: 'Previous summary' } }));
     getSummary = async () => { throw new Error('Database unavailable'); };
     await tick();
     expect(state.summaryStatus).toBe('error');
-    expect(state.summaryError).toContain('Database unavailable');
+    expect(state.summaryError).toContain('이전 회의록을 불러오지 못했습니다. 이 회의를 다시 여세요.');
+    expect(state.summaryError).not.toContain('Database unavailable');
     expect(text()).toContain('Previous summary');
     expect(timers.size).toBe(0);
   });
@@ -160,6 +195,8 @@ describe('summary state restored when returning to a meeting', () => {
     expect(text()).toContain('completed');
     expect(text()).toContain('Finished summary');
     expect(text()).toContain('New title');
+    expect(notify).toHaveBeenCalledWith('회의록 작성을 완료했습니다', expect.objectContaining({ duration: 4000 }));
+    expect(state.getSummaryStatusMessage('completed')).toBe('회의록 작성 완료');
     expect(timers.size).toBe(0);
   });
 
@@ -175,14 +212,15 @@ describe('summary state restored when returning to a meeting', () => {
   test('shows a failure that happened while the meeting was closed', async () => {
     await show(response({ status: 'failed', error: 'Model unavailable' }));
     expect(text()).toContain('error');
-    expect(text()).toContain('Model unavailable');
+    expect(text()).toContain('회의록 작성에 실패했습니다. 다시 시도하세요.');
+    expect(text()).not.toContain('Model unavailable');
     expect(timers.size).toBe(0);
   });
 
   test('keeps restored notes and exposes a regeneration failure that happened while away', async () => {
-    await show(response({ status: 'failed', error: 'Model unavailable', data: { markdown: 'Previous summary' } }));
+    await show(response({ status: 'failed', error: 'Codex가 회의록을 작성하지 못했습니다. codex login status로 로그인 상태를 확인해 주세요.', data: { markdown: 'Previous summary' } }));
     expect(state.summaryStatus).toBe('error');
-    expect(text()).toContain('Model unavailable');
+    expect(text()).toContain('codex login status로 로그인 상태를 확인해 주세요.');
     expect(text()).toContain('Previous summary');
     expect(notify).not.toHaveBeenCalled();
   });
@@ -221,6 +259,10 @@ describe('summary state restored when returning to a meeting', () => {
     await show(response());
     await act(async () => state.handleStopGeneration());
     expect(invoke.mock.calls).toContainEqual(['api_cancel_summary', { meetingId: 'meeting-a', processId: 'attempt-a' }]);
+    expect(notify).toHaveBeenCalledWith('회의록 작성을 중지했습니다', {
+      description: '언제든지 새 회의록을 작성할 수 있습니다.',
+      duration: 3000,
+    });
     expect(state.summaryStatus).toBe('idle');
     expect(timers.size).toBe(0);
   });

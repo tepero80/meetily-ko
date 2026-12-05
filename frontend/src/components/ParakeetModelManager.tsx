@@ -71,9 +71,9 @@ export function ParakeetModelManager({
         setInitialized(true);
       } catch (err) {
         console.error('Failed to initialize Parakeet:', err);
-        setError(err instanceof Error ? err.message : 'Failed to load models');
-        toast.error('Failed to load transcription models', {
-          description: err instanceof Error ? err.message : 'Unknown error',
+        setError('모델을 불러오지 못했습니다. 다시 시도하세요.');
+        toast.error('전사 모델을 불러오지 못했습니다', {
+          description: '모델 설정을 확인한 뒤 다시 시도하세요.',
           duration: 5000
         });
       } finally {
@@ -113,7 +113,7 @@ export function ParakeetModelManager({
                     : model
                 )
               );
-              toast.info(`${getModelDisplayName(modelName)} download cancelled`, {
+              toast.info(`모델 ${getModelDisplayName(modelName)} 다운로드를 취소했습니다.`, {
                 duration: 3000
               });
               return;
@@ -169,8 +169,8 @@ export function ParakeetModelManager({
             // Clean up throttle data
             progressThrottleRef.current.delete(modelName);
 
-            toast.success(`${displayInfo?.icon || '✓'} ${displayName} ready!`, {
-              description: 'Model downloaded and ready to use',
+            toast.success(`${displayInfo?.icon || '✓'} 모델 ${displayName}을 사용할 수 있습니다.`, {
+              description: '모델을 사용할 수 있습니다',
               duration: 4000
             });
 
@@ -209,11 +209,11 @@ export function ParakeetModelManager({
             // Clean up throttle data
             progressThrottleRef.current.delete(modelName);
 
-            toast.error(`Failed to download ${displayName}`, {
-              description: error,
+            toast.error(`모델 ${displayName}을 다운로드하지 못했습니다.`, {
+              description: '인터넷 연결과 저장 공간을 확인한 뒤 다시 다운로드하세요.',
               duration: 6000,
               action: {
-                label: 'Retry',
+                label: '다시 시도',
                 onClick: () => downloadModel(modelName)
               }
             });
@@ -231,12 +231,8 @@ export function ParakeetModelManager({
       if (disposed || failedRegistration) {
         unlisteners.forEach(unlisten => unlisten());
         if (!disposed && failedRegistration) {
-          const message = failedRegistration.reason instanceof Error
-            ? failedRegistration.reason.message
-            : typeof failedRegistration.reason === 'string'
-              ? failedRegistration.reason
-              : 'Failed to listen for Parakeet model updates';
-          setError(message);
+          console.error('Failed to listen for Parakeet model updates:', failedRegistration.reason);
+          setError('Parakeet 모델 상태를 확인하지 못했습니다. 모델 설정을 다시 여세요.');
           setLoading(false);
         }
         return;
@@ -275,16 +271,16 @@ export function ParakeetModelManager({
     try {
       const outcome = await ParakeetAPI.cancelDownload(modelName);
       if (outcome === 'pending') {
-        toast.info(`Cancelling ${displayName}...`, {
-          description: 'The download is still shutting down. Retry will be available when cleanup completes.',
+        toast.info(`모델 ${displayName} 다운로드를 취소하는 중…`, {
+          description: '다운로드를 종료하는 중입니다. 종료한 뒤 다시 시도할 수 있습니다.',
           duration: 4000
         });
       }
     } catch (err) {
       clearCancellingModel(modelName);
       console.error('Failed to cancel download:', err);
-      toast.error('Failed to cancel download', {
-        description: err instanceof Error ? err.message : 'Unknown error',
+      toast.error('다운로드를 취소하지 못했습니다', {
+        description: '잠시 후 다시 시도하세요.',
         duration: 4000
       });
     }
@@ -308,8 +304,8 @@ export function ParakeetModelManager({
         )
       );
 
-      toast.info(`Downloading ${displayName}...`, {
-        description: 'This may take a few minutes',
+      toast.info(`모델 ${displayName}을 다운로드하는 중…`, {
+        description: '몇 분 정도 걸릴 수 있습니다.',
         duration: 5000  // Auto-dismiss after 5 seconds
       });
 
@@ -322,7 +318,7 @@ export function ParakeetModelManager({
         return newSet;
       });
 
-      const errorMessage = err instanceof Error ? err.message : 'Download failed';
+      const errorMessage = err instanceof Error ? err.message : '다운로드에 실패했습니다';
       setModels(prev =>
         prev.map(model =>
           model.name === modelName ? { ...model, status: { Error: errorMessage } } : model
@@ -342,7 +338,7 @@ export function ParakeetModelManager({
 
     const displayInfo = getModelDisplayInfo(modelName);
     const displayName = displayInfo?.friendlyName || modelName;
-    toast.success(`Switched to ${displayName}`, {
+    toast.success(`전사 모델을 ${displayName}(으)로 바꿨습니다.`, {
       duration: 3000
     });
   };
@@ -358,8 +354,8 @@ export function ParakeetModelManager({
       const modelList = await ParakeetAPI.getAvailableModels();
       setModels(modelList);
 
-      toast.success(`${displayName} deleted`, {
-        description: 'Model removed to free up space',
+      toast.success(`모델 ${displayName}을 삭제했습니다.`, {
+        description: '모델을 삭제해 저장 공간을 확보했습니다',
         duration: 3000
       });
 
@@ -369,8 +365,8 @@ export function ParakeetModelManager({
       }
     } catch (err) {
       console.error('Failed to delete model:', err);
-      toast.error(`Failed to delete ${displayName}`, {
-        description: err instanceof Error ? err.message : 'Delete failed',
+      toast.error(`모델 ${displayName}을 삭제하지 못했습니다.`, {
+        description: '저장 공간 접근 권한을 확인하세요.',
         duration: 4000
       });
     }
@@ -390,7 +386,7 @@ export function ParakeetModelManager({
   if (error) {
     return (
       <div className={`bg-red-50 border border-red-200 rounded-lg p-4 ${className}`}>
-        <p className="text-sm text-red-800">Failed to load models</p>
+        <p className="text-sm text-red-800">모델을 불러오지 못했습니다</p>
         <p className="text-xs text-red-600 mt-1">{error}</p>
       </div>
     );
@@ -455,7 +451,7 @@ export function ParakeetModelManager({
           animate={{ opacity: 1, y: 0 }}
           className="text-xs text-gray-500 text-center pt-2"
         >
-          Using {getModelDisplayName(selectedModel)} for transcription
+          전사 모델 {getModelDisplayName(selectedModel)}
         </motion.div>
       )}
     </div>
@@ -526,7 +522,7 @@ function ModelCard({
       {/* Recommended Badge */}
       {isRecommended && (
         <div className="absolute -top-2 -right-2 bg-blue-600 text-white text-xs px-2 py-0.5 rounded-full font-medium">
-          Recommended
+          권장
         </div>
       )}
 
@@ -558,7 +554,7 @@ function ModelCard({
               <>
                 <div className="flex items-center gap-1.5 text-green-600">
                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <span className="text-xs font-medium">Ready</span>
+                  <span className="text-xs font-medium">준비 완료</span>
                 </div>
                 <AnimatePresence>
                   {isHovered && (
@@ -572,7 +568,7 @@ function ModelCard({
                         onDelete();
                       }}
                       className="text-gray-400 hover:text-red-600 transition-colors p-1"
-                      title="Delete model to free up space"
+                      title="모델 삭제로 공간 확보"
                     >
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -591,7 +587,7 @@ function ModelCard({
                 }}
                 className="bg-blue-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-blue-700 transition-colors"
               >
-                Download
+                다운로드
               </button>
             )}
 
@@ -603,7 +599,7 @@ function ModelCard({
                 }}
                 className="bg-red-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-red-700 transition-colors"
               >
-                Retry
+                다시 시도
               </button>
             )}
 
@@ -616,7 +612,7 @@ function ModelCard({
                   }}
                   className="bg-orange-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-orange-700 transition-colors"
                 >
-                  Delete
+                  삭제
                 </button>
                 <button
                   onClick={(e) => {
@@ -625,7 +621,7 @@ function ModelCard({
                   }}
                   className="bg-blue-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-blue-700 transition-colors"
                 >
-                  Re-download
+                  다시 내려받기
                 </button>
               </div>
             )}
@@ -653,7 +649,7 @@ function ModelCard({
               </div>
               {isCancelling ? (
                 <span className="text-xs text-gray-500 font-medium px-2 py-1">
-                  Cancellation requested
+                  취소를 요청했습니다
                 </span>
               ) : (
                 <button
@@ -662,9 +658,9 @@ function ModelCard({
                     onCancel();
                   }}
                   className="text-xs text-gray-600 hover:text-red-600 font-medium transition-colors px-2 py-1 rounded hover:bg-red-50"
-                  title="Cancel download"
+                  title="다운로드 취소"
                 >
-                  Cancel
+                  취소
                 </button>
               )}
             </div>

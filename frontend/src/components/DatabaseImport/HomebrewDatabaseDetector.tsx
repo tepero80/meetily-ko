@@ -61,7 +61,7 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
         legacyDbPath: detectedPath,
       });
 
-      toast.success('Database imported successfully! Reloading...');
+      toast.success('데이터베이스를 가져왔습니다. 앱을 다시 여는 중…');
 
       // Wait 1 second for user to see success, then reload window to refresh all data
       setTimeout(() => {
@@ -69,7 +69,7 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
       }, 1000);
     } catch (error) {
       console.error('Error importing database:', error);
-      toast.error(`Import failed: ${error}`);
+      toast.error('데이터베이스를 가져오지 못했습니다. 파일과 접근 권한을 확인하세요.');
       setIsImporting(false);
     }
   };
@@ -97,22 +97,22 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
           <div className="flex items-center gap-2 mb-1">
             <AlertCircle className="h-4 w-4 text-blue-600" />
             <h3 className="text-sm font-semibold text-blue-900">
-              Previous Meetily Installation Detected!
+              이전 Meetily 설치를 찾았습니다
             </h3>
           </div>
           <p className="text-sm text-blue-800 mb-2">
-            We found an existing database from your previous Meetily installation (Python backend version).
+            이전 Python 기반 Meetily의 데이터베이스를 찾았습니다.
           </p>
           <div className="bg-white/50 rounded p-2 mb-3">
             <p className="text-xs text-blue-700 font-mono break-all">
               {detectedPath}
             </p>
             <p className="text-xs text-blue-600 mt-1">
-              Size: {formatFileSize(dbSize)}
+              크기 {formatFileSize(dbSize)}
             </p>
           </div>
           <p className="text-sm text-blue-800 mb-3">
-            Would you like to import your previous meetings, transcripts, and summaries?
+            기존 회의와 전사문, 회의록을 가져오시겠습니까?
           </p>
           
           {/* Yes/No Buttons */}
@@ -125,12 +125,12 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
               {isImporting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Importing...</span>
+                  <span>가져오는 중…</span>
                 </>
               ) : (
                 <>
                   <CheckCircle2 className="h-4 w-4" />
-                  <span>Yes, Import</span>
+                  <span>가져오기</span>
                 </>
               )}
             </button>
@@ -140,7 +140,7 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
               disabled={isImporting}
               className="flex-1 px-4 py-2 border-2 border-blue-400 text-blue-700 rounded-lg hover:bg-blue-100 disabled:bg-gray-100 disabled:cursor-not-allowed transition-colors"
             >
-              No, Browse Manually
+              직접 찾아보기
             </button>
           </div>
         </div>

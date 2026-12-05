@@ -253,7 +253,15 @@ impl SummaryService {
     }
 
     /// Cleans up only the matching generation token after processing completes.
-    fn cleanup_cancellation_token(meeting_id: &str, started_at: DateTime<Utc>) {
+    pub(crate) fn active_generation(meeting_id: &str) -> Option<DateTime<Utc>> {
+        CANCELLATION_REGISTRY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(meeting_id)
+            .map(|entry| entry.started_at)
+    }
+
+    pub(crate) fn cleanup_cancellation_token(meeting_id: &str, started_at: DateTime<Utc>) {
         let mut registry = CANCELLATION_REGISTRY
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());

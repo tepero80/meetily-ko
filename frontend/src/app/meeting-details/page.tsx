@@ -1,7 +1,7 @@
 "use client"
 import { useSidebar } from "@/components/Sidebar/SidebarProvider";
 import { useState, useEffect, useCallback, Suspense } from "react";
-import { MeetingSummary, SummaryProcessResponse, Transcript } from "@/types";
+import type { MeetingDetails as MeetingDetailData, MeetingSummary, SummaryProcessResponse } from "@/types";
 import PageContent from "./page-content";
 import { useRouter, useSearchParams } from "next/navigation";
 import Analytics from "@/lib/analytics";
@@ -11,15 +11,6 @@ import { useConfig } from "@/contexts/ConfigContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
 import { parseSummaryContent } from "@/lib/summary-content";
 
-interface MeetingDetailsResponse {
-  id: string;
-  title: string;
-  created_at: string;
-  updated_at: string;
-  transcripts: Transcript[];
-  folder_path?: string;
-}
-
 function MeetingDetailsContent() {
   const searchParams = useSearchParams();
   const meetingId = searchParams.get('id');
@@ -27,7 +18,7 @@ function MeetingDetailsContent() {
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
   const { isAutoSummary } = useConfig(); // Get auto-summary toggle state
   const router = useRouter();
-  const [meetingDetails, setMeetingDetails] = useState<MeetingDetailsResponse | null>(null);
+  const [meetingDetails, setMeetingDetails] = useState<MeetingDetailData | null>(null);
   const [summaryResponse, setSummaryResponse] = useState<SummaryProcessResponse | null>(null);
   const [meetingSummary, setMeetingSummary] = useState<MeetingSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +76,11 @@ function MeetingDetailsContent() {
       // Check what's currently in database
       const currentConfig = await invoke('api_get_model_config') as any;
 
+      if (!currentConfig?.provider || currentConfig.provider === 'codex-cli') {
+        setHasCheckedAutoGen(true);
+        return;
+      }
+
       // If DB already has a model, use it (never override!)
       if (currentConfig && currentConfig.model) {
         console.log('Using existing model from DB:', currentConfig.model);
@@ -136,6 +132,7 @@ function MeetingDetailsContent() {
         updated_at: metadata.updated_at,
         transcripts: transcripts, // Paginated transcripts from hook
         folder_path: metadata.folder_path, // For retranscription feature
+        transcript_ready: metadata.transcript_ready === true,
       });
 
       // Sync with sidebar context
@@ -179,7 +176,7 @@ function MeetingDetailsContent() {
 
     if (!meetingId || meetingId === 'intro-call') {
       console.warn('No valid meeting ID in URL - meetingId:', meetingId);
-      setError("No meeting selected");
+      setError("선택한 회의가 없습니다.");
       setIsLoading(false);
       Analytics.trackPageView('meeting_details');
       return;
@@ -256,7 +253,7 @@ function MeetingDetailsContent() {
             onClick={() => router.push('/')}
             className="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600"
           >
-            Go Back
+            뒤로
           </button>
         </div>
       </div>

@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { MeetingSummary, SummaryProcessResponse } from '@/types';
+import { MeetingDetails, MeetingSummary, SummaryProcessResponse } from '@/types';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import Analytics from '@/lib/analytics';
 import { invoke } from '@tauri-apps/api/core';
@@ -35,7 +35,7 @@ export default function PageContent({
   loadedCount,
   onLoadMore,
 }: {
-  meeting: any;
+  meeting: MeetingDetails;
   summaryData: MeetingSummary | null;
   initialSummary: SummaryProcessResponse | null;
   shouldAutoGenerate?: boolean;
@@ -109,10 +109,10 @@ export default function PageContent({
       const { emit } = await import('@tauri-apps/api/event');
       await emit('model-config-updated', config);
 
-      toast.success('Model settings saved successfully');
+      toast.success('모델 설정을 저장했습니다.');
     } catch (error) {
       console.error('Failed to save model config:', error);
-      toast.error('Failed to save model settings');
+      toast.error('모델 설정을 저장하지 못했습니다.');
     }
   };
 
@@ -161,6 +161,8 @@ export default function PageContent({
   useEffect(() => {
     if (
       !shouldAutoGenerate
+      || !meeting.transcript_ready
+      || modelConfig.provider === 'codex-cli'
       || summaryGeneration.summaryStatus !== 'idle'
       || isModelConfigLoading
       || meetingData.transcripts.length === 0
@@ -172,10 +174,11 @@ export default function PageContent({
     autoGenerationStartedMeetingIdRef.current = meeting.id;
     console.log(`🤖 Auto-generating summary with ${modelConfig.provider}/${modelConfig.model}...`);
     onAutoGenerateComplete?.();
-    void summaryGeneration.handleGenerateSummary('');
+    void summaryGeneration.handleGenerateSummary('', false);
   }, [
     shouldAutoGenerate,
     meeting.id,
+    meeting.transcript_ready,
     meetingData.transcripts.length,
     isModelConfigLoading,
     modelConfig.provider,

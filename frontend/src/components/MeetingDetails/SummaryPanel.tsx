@@ -27,6 +27,7 @@ interface SummaryPanelProps {
     id: string;
     title: string;
     created_at: string;
+    transcript_ready: boolean;
   };
   meetingTitle: string;
   isSummaryDirty: boolean;
@@ -124,8 +125,8 @@ export function SummaryPanel({
         }
       } catch (err) {
         console.error('Failed to load summary language:', err);
-        toast.warning('Could not load saved summary language', {
-          description: 'Using Auto until meeting metadata can be read.',
+        toast.warning('저장된 회의록 언어를 불러오지 못했습니다.', {
+          description: '회의 정보를 읽을 때까지 회의록 언어를 자동으로 선택합니다.',
         });
         if (!cancelled && languageLoadVersionRef.current === loadVersion) setSummaryLang(null);
       }
@@ -157,8 +158,8 @@ export function SummaryPanel({
             setSummaryLang(saved.language);
             setSummaryLangStorage(saved.storage);
             if (saved.storage === 'local_fallback') {
-              toast.info('Summary language saved on this device', {
-                description: 'This meeting has no recording folder, so the preference cannot be written to meeting metadata.',
+              toast.info('회의록 언어를 이 장치에 저장했습니다.', {
+                description: '녹음 폴더가 없어 이 회의의 파일에는 언어 설정을 저장할 수 없습니다.',
               });
             }
             if (request.language) {
@@ -175,7 +176,7 @@ export function SummaryPanel({
             activeMeetingIdRef.current === request.meetingId
           ) {
             console.error('Failed to persist summary language:', err);
-            toast.error('Failed to save summary language');
+            toast.error('회의록 언어를 저장하지 못했습니다.');
             setSummaryLang(request.rollback.language);
             setSummaryLangStorage(request.rollback.storage);
             return;
@@ -219,8 +220,8 @@ export function SummaryPanel({
         <Button
           variant="outline"
           size="sm"
-          title={`Summary language: ${effectiveLangLabel}${isLocalFallbackLanguage ? ' (saved on this device)' : ''}`}
-          aria-label="Set summary language"
+          title={`회의록 언어: ${effectiveLangLabel}${isLocalFallbackLanguage ? ' (이 장치에 저장)' : ''}`}
+          aria-label="회의록 언어 선택"
         >
           <Languages size={18} />
           <span className="hidden @[40rem]:inline">{effectiveLangLabel}</span>
@@ -259,6 +260,7 @@ export function SummaryPanel({
               selectedTemplate={selectedTemplate}
               onTemplateSelect={onTemplateSelect}
               hasTranscripts={transcripts.length > 0}
+              transcriptReady={meeting.transcript_ready}
               hasSummary={hasSummary}
               isModelConfigLoading={isModelConfigLoading}
               onOpenModelSettings={onOpenModelSettings}
@@ -283,13 +285,14 @@ export function SummaryPanel({
         <div className="flex items-center justify-center flex-1">
           <div className="text-center">
             <div className="inline-block animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500 mb-4"></div>
-            <p className="text-gray-600">Generating AI Summary...</p>
+            <p className="text-gray-600">회의록을 작성하는 중…</p>
           </div>
         </div>
       ) : !hasSummary ? (
         <EmptyStateSummary
           onGenerate={() => onGenerateSummary(customPrompt)}
           hasModel={modelConfig.provider !== null && modelConfig.model !== null}
+          transcriptReady={meeting.transcript_ready}
           isGenerating={isSummaryLoading}
           error={summaryError}
         />
@@ -305,6 +308,7 @@ export function SummaryPanel({
               status={summaryStatus}
               error={summaryError}
               onRegenerateSummary={() => {
+                if (!meeting.transcript_ready) return;
                 Analytics.trackButtonClick('regenerate_summary', 'meeting_details');
                 onRegenerateSummary();
               }}

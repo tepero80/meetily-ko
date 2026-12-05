@@ -64,10 +64,10 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
         await handleSaveSummary(aiSummary);
       }
 
-      toast.success("Changes saved successfully");
+      toast.success("변경 사항을 저장했습니다.");
     } catch (error) {
       console.error('Failed to save changes:', error);
-      toast.error("Failed to save changes", { description: String(error) });
+      toast.error("변경 사항을 저장하지 못했습니다.", { description: '잠시 후 다시 시도하세요.' });
     } finally {
       setIsSaving(false);
     }
