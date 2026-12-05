@@ -1,0 +1,61 @@
+name: PR 1 Windows verification environment
+on:
+  push:
+    branches: [codex/pr1-windows-runner-probe]
+permissions: {}
+jobs:
+  preflight:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Check desktop and firewall
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $window = New-Object Windows.Forms.Form
+          $window.BackColor = [Drawing.Color]::Magenta
+          $window.TopMost = $true
+          try {
+            $window.Show()
+            [Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 500
+            $point = $window.PointToScreen([Drawing.Point]::new(40,40))
+            $pixel = [Drawing.Bitmap]::new(1,1)
+            $graphics = [Drawing.Graphics]::FromImage($pixel)
+            $graphics.CopyFromScreen($point, [Drawing.Point]::Empty, $pixel.Size)
+            if ($pixel.GetPixel(0,0).ToArgb() -ne [Drawing.Color]::Magenta.ToArgb()) { throw 'Desktop capture did not see the test window' }
+            Write-Output 'Observed test window on the interactive desktop'
+          } finally { $window.Dispose() }
+          Get-NetFirewallProfile | Format-Table Name,Enabled
+      - name: Set up virtual cable in the disposable VM
+        uses: AlekseyMartynov/action-vbcable-win@6ec0facd8780f0f463d7dc2fcfd630e06eb1fc0b
+      - name: Verify a generated tone traverses playback and capture
+        shell: pwsh
+        run: |
+          python -m pip install sounddevice==0.5.2 numpy==2.2.6
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          @'
+          import numpy as np
+          import sounddevice as sd
+          devices = sd.query_devices()
+          print(devices, flush=True)
+          mme = next(i for i, api in enumerate(sd.query_hostapis()) if api["name"] == "MME")
+          def find(label, direction):
+              return next(i for i, d in enumerate(devices)
+                          if d["hostapi"] == mme and label in d["name"] and d[direction] > 0)
+          mic = find("CABLE Output", "max_input_channels")
+          speaker = find("CABLE Input", "max_output_channels")
+          rate = 44100
+          t = np.arange(rate * 3) / rate
+          tone = (0.2 * np.sin(2 * np.pi * 997 * t)).astype("float32")
+          captured = sd.playrec(tone, rate, channels=1, device=(mic, speaker), blocking=True)
+          frame = captured[rate:2*rate,0]
+          spectrum = np.abs(np.fft.rfft(frame * np.hanning(rate)))
+          peak = int(np.argmax(spectrum))
+          rms = float(np.sqrt(np.mean(frame**2)))
+          print(f"Captured peak={peak} Hz RMS={rms:.4f}", flush=True)
+          if abs(peak - 997) > 2 or rms < 0.01:
+              raise SystemExit("Virtual cable did not carry the test tone")
+          '@ | python -
+          exit $LASTEXITCODE
