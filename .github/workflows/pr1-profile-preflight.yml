@@ -11,7 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ad79f2a6150326d262a956b674d73cbb4fe13c7b
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Install the pinned public legacy fixture as the test account
         shell: pwsh
         run: |
@@ -32,7 +39,7 @@ jobs:
           $credential = [pscredential]::new(".\$env:MEETILY_TEST_USER",$secret)
           $shell = (Get-Command powershell.exe).Source
           Set-Content (Join-Path $inputRoot 'sentinel') 'immutable'
-          foreach ($path in @((Join-Path $env:GITHUB_WORKSPACE 'pr1-test-launcher.ps1'),(Join-Path $inputRoot 'sentinel'))) {
+          foreach ($path in @((Join-Path $env:GITHUB_WORKSPACE 'scripts/windows-validation/start-with-test-user.ps1'),(Join-Path $inputRoot 'sentinel'))) {
             $probe = "try { [void][IO.File]::ReadAllText('$path') } catch { exit 11 }; try { [IO.File]::OpenWrite('$path').Dispose(); exit 12 } catch [UnauthorizedAccessException] { exit 0 }"
             $p = Start-Process $shell -ArgumentList @('-NoProfile','-Command',('"' + $probe + '"')) -WorkingDirectory $env:WINDIR -Credential $credential -LoadUserProfile -PassThru -Wait -WindowStyle Hidden
             "read-only access probe $path result $($p.ExitCode)"
@@ -49,7 +56,7 @@ jobs:
           function Start-Limited([string]$file, [string[]]$argv) {
             $json = @{file=$file; arguments=$argv; env=@{}} | ConvertTo-Json -Compress
             $request = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
-            pwsh -NoProfile -NonInteractive -File ./pr1-test-launcher.ps1 -Request $request
+            pwsh -NoProfile -NonInteractive -File ./scripts/windows-validation/start-with-test-user.ps1 -Request $request
           }
           Start-Limited "$env:WINDIR\System32\cmd.exe" @('/d','/c','exit 0')
           $userHome = (Get-CimInstance Win32_UserProfile -Filter "SID='$($user.SID.Value)'").LocalPath
@@ -60,3 +67,19 @@ jobs:
           if ((Get-FileHash $exe).Hash -ne '555C55DBC7C6514C8E60C6A190EBE42107D7E2BC8BCE5EF2209BB472CA10561C') { throw 'Wrong legacy installer' }
           Start-Limited $exe @('/S', ('/D=' + $dir.Replace('/','\')))
           if (!(Test-Path (Join-Path $dir 'meetily.exe'))) {throw 'The official release was not installed under the standard user'}
+          $fx = Get-Content ./scripts/windows-validation/fleurs-ko-dev.json -Raw | ConvertFrom-Json
+          $archive = Join-Path $inputRoot 'korean-dev.tar.gz'
+          curl.exe --fail --location --retry 2 --output $archive $fx.archive
+          python ./scripts/windows-validation/fleurs_check.py prepare $archive (Join-Path $inputRoot 'samples')
+          $env:MEETILY_LEGACY_APP = Join-Path $dir 'meetily.exe'
+          $env:MEETILY_LEGACY_DB = Join-Path $userHome 'AppData/Roaming/com.meetily.ai/meeting_minutes.sqlite'
+          $env:MEETILY_TEST_RUNTIME = Split-Path $dir
+          $env:MEETILY_TEST_APP = Join-Path $env:MEETILY_TEST_RUNTIME 'app/meetily.exe'
+          $env:MEETILY_TEST_PROFILE = Join-Path $userHome 'AppData/Roaming/com.meetily.ko'
+          $env:MEETILY_TEST_INPUT = $inputRoot.FullName
+          $env:MEETILY_TEST_EVIDENCE = Join-Path $env:RUNNER_TEMP 'legacy-preparation-diagnostics'
+          $env:MEETILY_CODEX_PATH = Join-Path $inputRoot 'codex.exe'
+          $env:MEETILY_CANDIDATE_SHA = git rev-parse HEAD
+          $env:MEETILY_INSTALLER_SHA256 = (Get-FileHash $exe).Hash.ToLowerInvariant()
+          $env:MEETILY_WHISPER_MAX_CER = '10'
+          node ./scripts/windows-validation/installed-check.mjs --prepare-legacy
