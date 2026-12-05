@@ -60,14 +60,14 @@ if ((Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash -ne '1FC70F774D38E
 $codex = Join-Path $inputRoot 'codex.exe'
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /codepage:65001 "/out:$codex" (Join-Path $PSScriptRoot 'codex-double.cs')
 
-$installer = Get-Item -LiteralPath $Installer
-$digest = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+$installerFile = Get-Item -LiteralPath $Installer
+$digest = (Get-FileHash -LiteralPath $installerFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($digest -ne $env:MEETILY_EXPECTED_INSTALLER_SHA256) {
     throw 'The installer differs from the artifact produced for this candidate.'
 }
 $install = Join-Path $runtime 'app'
 $installerCopy = Join-Path $inputRoot 'meetily-setup.exe'
-Copy-Item -LiteralPath $installer.FullName -Destination $installerCopy
+Copy-Item -LiteralPath $installerFile.FullName -Destination $installerCopy
 $legacyInstaller = Join-Path $inputRoot 'meetily-v0.5.0-setup.exe'
 curl.exe --fail --location --retry 3 --output $legacyInstaller 'https://github.com/Zackriya-Solutions/meetily/releases/download/v0.5.0/meetily_0.5.0_x64-setup.exe'
 if ((Get-FileHash -LiteralPath $legacyInstaller -Algorithm SHA256).Hash -ne '555C55DBC7C6514C8E60C6A190EBE42107D7E2BC8BCE5EF2209BB472CA10561C') {
