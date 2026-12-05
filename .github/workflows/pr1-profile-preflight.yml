@@ -50,6 +50,10 @@ jobs:
           $shellSetup = @'
           if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Disposable hosted runner required' }
           $session = (Get-Process -Id $PID).SessionId
+          Set-ItemProperty 'HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon' -Name AutoRestartShell -Value 0
+          Set-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer' -Name EnableAutoTray -Value 0
+          $trayPref = "Set-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer' -Name EnableAutoTray -Value 0"
+          Start-LimitedProcess (Get-Command powershell.exe).Source @('-NoProfile','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($trayPref)))
           $old = @(Get-Process explorer | Where-Object SessionId -eq $session)
           foreach ($shell in $old) {
               if ($shell.Path -ne (Join-Path $env:WINDIR 'explorer.exe')) { throw 'Unexpected shell path' }
@@ -72,7 +76,7 @@ jobs:
           $js = $js.Replace('text: document.body.innerText})','text: document.body.innerText, importDiagnostic: window.importDiagnostic, meetings: (await window.__TAURI_INTERNALS__.invoke("api_get_meetings")).map(m => m.title), importing: await window.__TAURI_INTERNALS__.invoke("is_import_in_progress_command")})')
           $js = $js.Replace("desktop.evaluate('({url: location.href", "desktop.evaluate('(async()=>({url: location.href").Replace('invoke("is_import_in_progress_command")})','invoke("is_import_in_progress_command")}))()')
           $js = $js.Replace('importDiagnostic: window.importDiagnostic,','importStage: window.importStage, importDiagnostic: window.importDiagnostic,')
-          $js = $js.Replace('}, 300_000);','}, 90_000);')
+          $js = $js.Replace('}, 300_000);','}, 720_000);')
           [IO.File]::WriteAllText($check,$js)
           $observer = (Resolve-Path ./scripts/windows-validation/observe-native-ui.ps1).Path
           $probe = @'
@@ -87,8 +91,16 @@ jobs:
           '@
           $src = [IO.File]::ReadAllText($observer)
           [IO.File]::WriteAllText($observer,$src.Replace("    `$icon = Find-ShellButton @('Meetily KO')",$probe + [Environment]::NewLine + "    `$icon = Find-ShellButton @('Meetily KO')"),[Text.UTF8Encoding]::new($true))
+          $cpuSample = Start-Job {
+            for ($i=0; $i -lt 40; $i++) {
+              Start-Sleep 20
+              Get-Process meetily -ErrorAction SilentlyContinue | ForEach-Object { "CPU t=$i pid=$($_.Id) cpu=$($_.CPU) rssMB=$([int]($_.WorkingSet64/1MB))" }
+            }
+          }
           try { ./scripts/windows-validation/run-installed-checks.ps1 -Installer ./installer/meetily-setup.exe }
           finally {
+            Stop-Job $cpuSample
+            Receive-Job $cpuSample
             $profileRoot = Split-Path (Split-Path (Split-Path $env:MEETILY_TEST_PROFILE))
             Write-Host "Examined test profile $profileRoot"
             Get-ChildItem $profileRoot -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'meetily' -and $_.FullName -notmatch 'webview|Crashpad|edge|leveldb|Microsoft' } | ForEach-Object {
