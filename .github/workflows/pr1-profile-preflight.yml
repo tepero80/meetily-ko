@@ -19,6 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: AlekseyMartynov/action-vbcable-win@6ec0facd8780f0f463d7dc2fcfd630e06eb1fc0b
       - name: Install the pinned public legacy fixture as the test account
         shell: pwsh
         run: |
@@ -82,4 +83,17 @@ jobs:
           $env:MEETILY_CANDIDATE_SHA = git rev-parse HEAD
           $env:MEETILY_INSTALLER_SHA256 = (Get-FileHash $exe).Hash.ToLowerInvariant()
           $env:MEETILY_WHISPER_MAX_CER = '10'
-          node ./scripts/windows-validation/installed-check.mjs --prepare-legacy
+          $diag = Join-Path $userHome 'fixture-process.json'
+          $childProbe = '@{identity=[Security.Principal.WindowsIdentity]::GetCurrent().Name; profile=$env:USERPROFILE; roaming=$env:APPDATA; local=$env:LOCALAPPDATA; tmp=$env:TEMP} | ConvertTo-Json | Set-Content -LiteralPath ' + "'" + $diag + "'"
+          Start-Limited (Get-Command powershell.exe).Source @('-NoProfile','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childProbe)))
+          Get-Content $diag
+          $js = (Resolve-Path scripts/windows-validation/installed-check.mjs).Path
+          $s = [IO.File]::ReadAllText($js).Replace("    try {`n      const target", "    this.child.on('exit', (code, signal) => console.log('Desktop launcher exited', code, signal));`n    try {`n      const target")
+          [IO.File]::WriteAllText($js,$s)
+          try { node $js --prepare-legacy } finally {
+            Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Name -ErrorAction SilentlyContinue
+            Get-ChildItem $dir -Name
+            Get-ChildItem (Join-Path $userHome 'AppData/Roaming') -Name
+            Get-ChildItem (Join-Path $userHome 'AppData/Local/meetily-verification') -Name
+            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue | Where-Object { $_.Id -in @(33,1000,1001,1026) } | Select-Object -First 5 -ExpandProperty Message
+          }
