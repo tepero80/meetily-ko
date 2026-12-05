@@ -61,3 +61,72 @@ jobs:
               raise SystemExit("Virtual cable did not carry the test tone")
           '@ | python -
           exit $LASTEXITCODE
+  build:
+    needs: preflight
+    runs-on: windows-2022
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      MEETILY_CANDIDATE_SHA: 1341434ff1a6b082df6784ecd167db2169de6b87
+    outputs:
+      digest: ${{ steps.build.outputs.installerSha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MEETILY_CANDIDATE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - name: Build exact PR 1 merge candidate
+        id: build
+        shell: pwsh
+        run: ./scripts/windows-validation/build-candidate.ps1 -Candidate .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/meetily-candidate-installer/meetily-setup.exe
+          if-no-files-found: error
+          retention-days: 5
+  installed:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1341434ff1a6b082df6784ecd167db2169de6b87
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: installer
+      - uses: AlekseyMartynov/action-vbcable-win@6ec0facd8780f0f463d7dc2fcfd630e06eb1fc0b
+      - name: Run installed app with virtual cable and firewall
+        shell: pwsh
+        env:
+          MEETILY_CANDIDATE_SHA: 1341434ff1a6b082df6784ecd167db2169de6b87
+          MEETILY_EXPECTED_INSTALLER_SHA256: ${{ needs.build.outputs.digest }}
+          MEETILY_TEST_RECORDING_MIC: CABLE Output (VB-Audio Virtual Cable)
+          MEETILY_TEST_RECORDING_SYSTEM: Speakers (VB-Audio Virtual Cable)
+          MEETILY_WHISPER_MAX_CER: '10'
+        run: ./scripts/windows-validation/run-installed-checks.ps1 -Installer ./installer/meetily-setup.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/meetily-windows-evidence
+          if-no-files-found: error
+          retention-days: 5
