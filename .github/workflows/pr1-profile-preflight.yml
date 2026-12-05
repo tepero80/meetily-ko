@@ -27,10 +27,17 @@ jobs:
           }
           $subject = '*' + $user.SID.Value
           $inputRoot = New-Item -Type Directory (Join-Path $env:RUNNER_TEMP 'meetily-windows-input')
-          icacls.exe $inputRoot /grant "${subject}:(OI)(CI)RX" /deny "${subject}:(OI)(CI)(GW,DE,DC)"
-          icacls.exe $env:GITHUB_WORKSPACE /deny "${subject}:(OI)(CI)(GW,DE,DC)"
+          icacls.exe $inputRoot /grant "${subject}:(OI)(CI)RX" /deny "${subject}:(OI)(CI)(WD,AD,WEA,WA,DE,DC,WDAC,WO)"
+          icacls.exe $env:GITHUB_WORKSPACE /grant "${subject}:(OI)(CI)RX" /deny "${subject}:(OI)(CI)(WD,AD,WEA,WA,DE,DC,WDAC,WO)"
           $credential = [pscredential]::new(".\$env:MEETILY_TEST_USER",$secret)
           $shell = (Get-Command powershell.exe).Source
+          Set-Content (Join-Path $inputRoot 'sentinel') 'immutable'
+          foreach ($path in @((Join-Path $env:GITHUB_WORKSPACE 'pr1-test-launcher.ps1'),(Join-Path $inputRoot 'sentinel'))) {
+            $probe = "try { [void][IO.File]::ReadAllText('$path') } catch { exit 11 }; try { [IO.File]::OpenWrite('$path').Dispose(); exit 12 } catch [UnauthorizedAccessException] { exit 0 }"
+            $p = Start-Process $shell -ArgumentList @('-NoProfile','-Command',('"' + $probe + '"')) -WorkingDirectory $env:WINDIR -Credential $credential -LoadUserProfile -PassThru -Wait -WindowStyle Hidden
+            "read-only access probe $path result $($p.ExitCode)"
+            if ($p.ExitCode) {throw 'A standard user must be able to read but cannot write'}
+          }
           foreach ($size in @(0,2000)) {
             $code = 'exit 0' + (' ' * $size)
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
