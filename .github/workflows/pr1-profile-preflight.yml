@@ -46,7 +46,33 @@ jobs:
         run: |
           Copy-Item diagnostics/pr1-test-launcher.ps1 scripts/windows-validation/start-with-test-user.ps1 -Force
           Copy-Item diagnostics/pr1-installed-controller.ps1 scripts/windows-validation/run-installed-checks.ps1 -Force
-          ./scripts/windows-validation/run-installed-checks.ps1 -Installer ./installer/meetily-setup.exe
+          $check = (Resolve-Path scripts/windows-validation/installed-check.mjs).Path
+          $listen = @'
+            await desktop.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:event|listen',{event:'import-error', target:{kind:'Any'},handler:window.__TAURI_INTERNALS__.transformCallback(e=>window.importDiagnostic=e.payload)})`);
+          '@
+          $js = [IO.File]::ReadAllText($check).Replace('  const meetingIds = {};',$listen+[Environment]::NewLine+'  const meetingIds = {};')
+          $js = $js.Replace('text: document.body.innerText})','text: document.body.innerText, importDiagnostic: window.importDiagnostic})')
+          [IO.File]::WriteAllText($check,$js)
+          $observer = (Resolve-Path ./scripts/windows-validation/observe-native-ui.ps1).Path
+          $probe = @'
+          foreach ($w in $desktop.FindAll($tree::Children,$all)) {
+              if ($w.Current.ClassName -match 'Tray|Overflow|Island') {
+                  [Console]::Error.WriteLine("Shell window " + $w.Current.ClassName)
+                  foreach ($e in $w.FindAll($tree::Descendants,$all)) {
+                      if ($e.Current.Name) { [Console]::Error.WriteLine("Shell item " + $e.Current.Name) }
+                  }
+              }
+          }
+          '@
+          $src = [IO.File]::ReadAllText($observer)
+          [IO.File]::WriteAllText($observer,$src.Replace("    `$icon = Find-ShellButton @('Meetily KO')",$probe + [Environment]::NewLine + "    `$icon = Find-ShellButton @('Meetily KO')"))
+          try { ./scripts/windows-validation/run-installed-checks.ps1 -Installer ./installer/meetily-setup.exe }
+          finally {
+            Get-ChildItem 'C:/Users/meetily_*/AppData/Roaming/com.meetily.ko/logs' -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host $_.FullName
+              Get-Content -LiteralPath $_.FullName -Tail 90 | Select-String 'import|error|model|whisper|WAV|fail|permission|ffmpeg|denied'
+            }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
