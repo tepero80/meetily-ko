@@ -94,6 +94,20 @@ jobs:
           $childProbe = '@{identity=[Security.Principal.WindowsIdentity]::GetCurrent().Name; profile=$env:USERPROFILE; roaming=$env:APPDATA; local=$env:LOCALAPPDATA; tmp=$env:TEMP} | ConvertTo-Json | Set-Content -LiteralPath ' + "'" + $diag + "'"
           Start-Limited (Get-Command powershell.exe).Source @('-NoProfile','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childProbe)))
           Get-Content $diag
+          $formProbe = @'
+          Add-Type -AssemblyName System.Windows.Forms
+          $form = [Windows.Forms.Form]::new()
+          $form.Text = 'Fixture UI probe'
+          $form.Show()
+          [Windows.Forms.Application]::DoEvents()
+          $form.Handle.ToInt64() | Set-Content (Join-Path $env:USERPROFILE 'gui-handle.txt')
+          $form.Close()
+          '@
+          Start-Limited (Get-Command powershell.exe).Source @('-NoProfile','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($formProbe)))
+          "Standard-user WinForms handle: $(Get-Content (Join-Path $userHome 'gui-handle.txt'))"
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $dumpbin = & $vswhere -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if ($dumpbin) { & $dumpbin /dependents $env:MEETILY_LEGACY_APP }
           $paths = Get-Content $diag -Raw | ConvertFrom-Json
           if ($paths.profile -ne $userHome -or !$paths.roaming.StartsWith($userHome + '\',[StringComparison]::OrdinalIgnoreCase)) {throw 'Incorrect test account environment'}
           $js = (Resolve-Path scripts/windows-validation/installed-check.mjs).Path
@@ -103,6 +117,7 @@ jobs:
             param($userHome)
             Start-Sleep 14
             Get-Process meetily,msedgewebview2,WerFault,pwsh -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId,MainWindowTitle,Responding | Format-Table -AutoSize | Out-String
+            Get-Process meetily -ErrorAction SilentlyContinue | ForEach-Object { $_.Modules | ForEach-Object ModuleName; $_.Threads | Select-Object Id,ThreadState,WaitReason | Format-Table | Out-String }
             Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ForEach-Object { [regex]::Matches($_.CommandLine,'--remote-debugging-[^ ]+') | ForEach-Object Value }
             Get-ChildItem "$userHome/AppData/Roaming","$userHome/AppData/Local/meetily-verification" -ErrorAction SilentlyContinue | Select-Object FullName | Out-String
             Get-ChildItem "$userHome/AppData" -Recurse -File -Include '*.log' -ErrorAction SilentlyContinue | Where-Object FullName -match 'meetily' | Select-Object -First 8 -ExpandProperty FullName
