@@ -68,7 +68,7 @@ jobs:
     permissions:
       contents: read
     env:
-      MEETILY_CANDIDATE_SHA: 17a66ea4e317c47c7b648bc6012e122cbf94cfcc
+      MEETILY_CANDIDATE_SHA: 15b6485836fc9c74808eaccf9f1e09d751ffcaff
     outputs:
       digest: ${{ steps.build.outputs.installerSha256 }}
     steps:
@@ -110,7 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 17a66ea4e317c47c7b648bc6012e122cbf94cfcc
+          ref: 15b6485836fc9c74808eaccf9f1e09d751ffcaff
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -126,7 +126,7 @@ jobs:
       - name: Run installed app with virtual cable and firewall
         shell: pwsh
         env:
-          MEETILY_CANDIDATE_SHA: 17a66ea4e317c47c7b648bc6012e122cbf94cfcc
+          MEETILY_CANDIDATE_SHA: 15b6485836fc9c74808eaccf9f1e09d751ffcaff
           MEETILY_EXPECTED_INSTALLER_SHA256: ${{ needs.build.outputs.digest }}
           MEETILY_TEST_RECORDING_MIC: CABLE Output (VB-Audio Virtual Cable)
           MEETILY_TEST_RECORDING_SYSTEM: Speakers (VB-Audio Virtual Cable)
