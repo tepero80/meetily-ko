@@ -2,6 +2,18 @@
 
 Run the app checks in a disposable Windows x64 user profile with Python 3.11 or later. Use the project setup and sidecar instructions for the candidate NSIS build. Record the candidate commit and the installer SHA-256 before installing it. [Meetily build instructions](../../docs/BUILDING.md)
 
+## 일반 PR 검증
+
+GitHub Actions의 **Validation Check**에서 main을 선택하고 PR 번호를 입력한다. CLI에서는 아래 명령의 42를 열린 PR 번호로 바꾼다.
+
+```sh
+gh workflow run pr-main-check.yml --ref main -f pr_number=42
+```
+
+실행 요약에서 main·PR head·병합 후보 SHA, 설치본 SHA-256, 네 검사 결과를 확인한다. 같은 실행의 Artifacts에 설치본과 화면·JSON 증거가 14일간 보관된다. 앱의 네트워크를 차단한 한국어 전사는 공개 표본 115자에서 CER 0%를 요구한다. PR이나 main이 변경되면 새로 실행한다. 오류를 재검사할 때도 전체 실행을 시작해 설치본과 증거의 시도를 일치시킨다.
+
+이 경로는 읽기 전용이다. 공식 릴리스 확인·승격은 별도 워크플로에서 수행한다. 이 워크플로 자체를 변경한 경우 관리자가 검토한 같은 저장소의 PR head를 명시적으로 선택해 병합 전에 시험할 수 있다. 이때 설치본 검증 스크립트와 기준 데이터는 여전히 PR의 main 기준 커밋에서 읽는다.
+
 ## Windows build prerequisites
 
 The Tauri CLI probes MSVC, the Windows SDK, Rust and WebView2. On a Windows machine missing the C++ workload, install from an elevated prompt and reopen the terminal. The workstation also needs Git, Node, pnpm 9.15.9, and the build project's CMake and sidecar tools. [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/) · [Microsoft installer arguments](https://learn.microsoft.com/en-us/visualstudio/install/use-command-line-parameters-to-install-visual-studio?view=visualstudio)

@@ -1,17 +1,26 @@
 name: "Validation Check"
 
-# This workflow runs basic validation checks without building
+# Leave pr_number empty for the basic version check.
 # Use this to verify version and configuration before a release
 
 on:
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: '일반 PR Windows 검증을 실행할 PR 번호 (비우면 버전 확인)'
+        type: string
+        required: false
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.pr_number }}
   cancel-in-progress: true
 
 jobs:
   validation-check:
+    if: inputs.pr_number == ''
     name: Validation Check
     runs-on: ubuntu-latest
     steps:
@@ -27,7 +36,7 @@ jobs:
 
       - name: Check current branch
         run: |
-          CURRENT_BRANCH="${{ github.ref_name }}"
+          CURRENT_BRANCH="$GITHUB_REF_NAME"
           echo "Current branch: $CURRENT_BRANCH"
 
           if [[ "$CURRENT_BRANCH" == "main" ]]; then
@@ -63,3 +72,60 @@ jobs:
           echo "1. Run **Build and Test - DevTest** for unsigned builds" >> $GITHUB_STEP_SUMMARY
           echo "2. Run **Build and Test** for signed builds on all platforms" >> $GITHUB_STEP_SUMMARY
           echo "3. Run **Release** to create a production release" >> $GITHUB_STEP_SUMMARY
+
+  resolve:
+    if: inputs.pr_number != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      identity: ${{ steps.pr.outputs.identity }}
+      merge: ${{ steps.pr.outputs.merge }}
+      base: ${{ steps.pr.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: node scripts/pr-windows.mjs resolve
+
+  windows:
+    needs: resolve
+    uses: ./.github/workflows/windows-candidate.yml
+    with:
+      build-image: windows-2022
+      candidate-sha: ${{ needs.resolve.outputs.merge }}
+      validation-sha: ${{ needs.resolve.outputs.base }}
+      max-cer: '0'
+
+  report:
+    if: always() && inputs.pr_number != ''
+    needs: [resolve, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require successful candidate build and Windows checks
+        env:
+          RESOLVED: ${{ needs.resolve.result }}
+          WINDOWS: ${{ needs.windows.result }}
+        run: test "$RESOLVED" = success && test "$WINDOWS" = success
+      - uses: actions/download-artifact@v4
+        with:
+          name: meetily-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence
+      - name: Check evidence and re-read the PR and main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          PR_IDENTITY: ${{ needs.resolve.outputs.identity }}
+          INSTALLER_SHA256: ${{ needs.windows.outputs.installerSha256 }}
+        run: node scripts/pr-windows.mjs report
