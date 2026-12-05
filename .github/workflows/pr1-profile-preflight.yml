@@ -13,6 +13,12 @@ jobs:
         with:
           ref: ad79f2a6150326d262a956b674d73cbb4fe13c7b
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: diagnostic
+          sparse-checkout: pr1-test-launcher.ps1
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -25,6 +31,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
+          Copy-Item ./diagnostic/pr1-test-launcher.ps1 ./scripts/windows-validation/start-with-test-user.ps1 -Force
           $env:MEETILY_TEST_USER = 'meetily_fixture'
           $env:MEETILY_TEST_PASSWORD = (New-Guid).ToString('N') + 'Aa9!'
           $secret = ConvertTo-SecureString $env:MEETILY_TEST_PASSWORD -AsPlainText -Force
@@ -87,6 +94,8 @@ jobs:
           $childProbe = '@{identity=[Security.Principal.WindowsIdentity]::GetCurrent().Name; profile=$env:USERPROFILE; roaming=$env:APPDATA; local=$env:LOCALAPPDATA; tmp=$env:TEMP} | ConvertTo-Json | Set-Content -LiteralPath ' + "'" + $diag + "'"
           Start-Limited (Get-Command powershell.exe).Source @('-NoProfile','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childProbe)))
           Get-Content $diag
+          $paths = Get-Content $diag -Raw | ConvertFrom-Json
+          if ($paths.profile -ne $userHome -or !$paths.roaming.StartsWith($userHome + '\',[StringComparison]::OrdinalIgnoreCase)) {throw 'Incorrect test account environment'}
           $js = (Resolve-Path scripts/windows-validation/installed-check.mjs).Path
           $s = [IO.File]::ReadAllText($js).Replace("    try {`n      const target", "    this.child.on('exit', (code, signal) => console.log('Desktop launcher exited', code, signal));`n    try {`n      const target")
           [IO.File]::WriteAllText($js,$s)
