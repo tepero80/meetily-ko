@@ -68,7 +68,7 @@ jobs:
     permissions:
       contents: read
     env:
-      MEETILY_CANDIDATE_SHA: ad79f2a6150326d262a956b674d73cbb4fe13c7b
+      MEETILY_CANDIDATE_SHA: 5296e32c5795d2982fc44146465968d823c71315
     outputs:
       digest: ${{ steps.build.outputs.installerSha256 }}
     steps:
@@ -101,7 +101,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ad79f2a6150326d262a956b674d73cbb4fe13c7b
+          ref: 5296e32c5795d2982fc44146465968d823c71315
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -117,11 +117,11 @@ jobs:
       - name: Run installed app with virtual cable and firewall
         shell: pwsh
         env:
-          MEETILY_CANDIDATE_SHA: ad79f2a6150326d262a956b674d73cbb4fe13c7b
+          MEETILY_CANDIDATE_SHA: 5296e32c5795d2982fc44146465968d823c71315
           MEETILY_EXPECTED_INSTALLER_SHA256: ${{ needs.build.outputs.digest }}
           MEETILY_TEST_RECORDING_MIC: CABLE Output (VB-Audio Virtual Cable)
           MEETILY_TEST_RECORDING_SYSTEM: Speakers (VB-Audio Virtual Cable)
-          MEETILY_WHISPER_MAX_CER: '10'
+          MEETILY_WHISPER_MAX_CER: '0'
         run: ./scripts/windows-validation/run-installed-checks.ps1 -Installer ./installer/meetily-setup.exe
       - uses: actions/upload-artifact@v4
         if: always()
