@@ -14,6 +14,8 @@ gh workflow run pr-main-check.yml --ref main -f pr_number=42
 
 이 경로는 읽기 전용이다. 공식 릴리스 확인·승격은 별도 워크플로에서 수행한다. 이 워크플로 자체를 변경한 경우 관리자가 검토한 같은 저장소의 PR head를 명시적으로 선택해 병합 전에 시험할 수 있다. 이때 설치본 검증 스크립트와 기준 데이터는 여전히 PR의 main 기준 커밋에서 읽는다.
 
+일반 PR의 병합을 승인받으면 대상 저장소·PR 번호·대상 브랜치를 확인한다. 병합 직전에 main과 PR head를 검증 결과와 대조하고, 검증한 head를 지정해 GitHub 일반 병합을 실행한다. 병합 뒤에는 두 부모 커밋과 파일 트리가 검증 후보와 일치하는지 확인한다.
+
 ## Windows build prerequisites
 
 The Tauri CLI probes MSVC, the Windows SDK, Rust and WebView2. On a Windows machine missing the C++ workload, install from an elevated prompt and reopen the terminal. The workstation also needs Git, Node, pnpm 9.15.9, and the build project's CMake and sidecar tools. [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/) · [Microsoft installer arguments](https://learn.microsoft.com/en-us/visualstudio/install/use-command-line-parameters-to-install-visual-studio?view=visualstudio)
