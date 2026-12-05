@@ -12,6 +12,24 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
 Add-Type -Namespace MeetilyValidation -Name NativeDesktop -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+private struct IconIdentifier {
+    public uint size;
+    public IntPtr window;
+    public uint id;
+    public Guid guid;
+}
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+public struct IconRect { public int left, top, right, bottom; }
+[System.Runtime.InteropServices.DllImport("shell32.dll")]
+private static extern int Shell_NotifyIconGetRect(ref IconIdentifier icon, out IconRect rect);
+public static bool TryIconRect(IntPtr window, uint id, out IconRect rect) {
+    var icon = new IconIdentifier { window = window, id = id };
+    icon.size = (uint)System.Runtime.InteropServices.Marshal.SizeOf(icon);
+    return Shell_NotifyIconGetRect(ref icon, out rect) == 0 && rect.right > rect.left && rect.bottom > rect.top;
+}
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool SetCursorPos(int x, int y);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -129,7 +147,32 @@ function Find-ShellButton([string[]] $Names) {
     }
 }
 
-function Invoke-ShellClick($Element, [switch] $Right) {
+function Get-RegisteredIconPoint {
+    # The pinned tray-icon crate creates a tray_icon_app HWND and allocates small
+    # process-local IDs starting at 1. Ask Explorer for its actual visible bounds.
+    $handle = [IntPtr]::Zero
+    while (($handle = $native::FindWindowEx([IntPtr]::Zero, $handle, 'tray_icon_app', $null)) -ne [IntPtr]::Zero) {
+        [uint32]$ownerId = 0
+        [void]$native::GetWindowThreadProcessId($handle, [ref]$ownerId)
+        if ((Get-Process -Id $ownerId -ErrorAction SilentlyContinue).Path -ne $exePath) { continue }
+        foreach ($id in 1..16) {
+            $bounds = New-Object 'MeetilyValidation.NativeDesktop+IconRect'
+            if ($native::TryIconRect($handle, $id, [ref]$bounds)) {
+                $x = [int](($bounds.left + $bounds.right) / 2)
+                $y = [int](($bounds.top + $bounds.bottom) / 2)
+                if ($native::ProcessAtPoint($x, $y) -eq $shellProcessId) { return [Windows.Point]::new($x, $y) }
+            }
+        }
+    }
+}
+
+function Find-IconPoint {
+    $icon = Find-ShellButton @('Meetily KO')
+    if ($icon) { return Get-ShellPoint $icon }
+    Get-RegisteredIconPoint
+}
+
+function Get-ShellPoint($Element) {
     try {
         $point = $Element.GetClickablePoint()
     } catch {
@@ -139,6 +182,10 @@ function Invoke-ShellClick($Element, [switch] $Right) {
         }
         $point = [Windows.Point]::new($rect.X + $rect.Width / 2, $rect.Y + $rect.Height / 2)
     }
+    return $point
+}
+
+function Invoke-ShellClick($Point, [switch] $Right) {
     if (!$env:MEETILY_TEST_USER) {
         Invoke-WindowsShellInput ([int]$point.X) ([int]$point.Y) $shellProcessId $Right.IsPresent
         return
@@ -195,13 +242,13 @@ if ($shell.Path -ne (Join-Path $env:WINDIR 'explorer.exe')) {
 }
 $originalCursor = [Windows.Forms.Cursor]::Position
 try {
-    $icon = Find-ShellButton @('Meetily KO')
-    if (!$icon) {
+    $point = Find-IconPoint
+    if (!$point) {
         $overflow = Find-ShellButton @('Show hidden icons', '숨겨진 아이콘 표시')
-        if ($overflow) { Invoke-ShellClick $overflow }
-        $icon = Wait-ForUi { Find-ShellButton @('Meetily KO') } 'The visible Meetily tray icon is unavailable.'
+        if ($overflow) { Invoke-ShellClick (Get-ShellPoint $overflow) }
+        $point = Wait-ForUi { Find-IconPoint } 'The visible Meetily tray icon is unavailable.'
     }
-    Invoke-ShellClick $icon -Right
+    Invoke-ShellClick $point -Right
     $popup = Wait-ForUi {
         $desktop.FindAll($tree::Children, $all) | Where-Object {
             $_.Current.ClassName -eq '#32768' -and !$_.Current.IsOffscreen -and (Test-ApplicationWindow $_)

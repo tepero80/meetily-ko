@@ -177,13 +177,42 @@ pub struct TranscriptUpdate {
 // NOTE: get_transcript_history and get_recording_meeting_name functions
 // have been moved to recording_commands.rs where they have access to RECORDING_MANAGER
 
-/// Optimized parallel transcription task ensuring ZERO chunk loss
+pub struct TranscriptionTask {
+    handle: tokio::task::JoinHandle<bool>,
+    completed_chunk: tokio::sync::watch::Receiver<()>,
+}
+
+impl TranscriptionTask {
+    /// After capture closes the queue, keep draining while chunks actually finish.
+    pub(crate) async fn finish(mut self, idle_limit: Duration) -> bool {
+        self.completed_chunk.borrow_and_update();
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut self.handle => return result.unwrap_or_else(|error| {
+                    warn!("Transcription worker failed during shutdown: {error}");
+                    false
+                }),
+                Ok(()) = self.completed_chunk.changed() => continue,
+                _ = tokio::time::sleep(idle_limit) => {
+                    warn!("No transcription chunk finished for {idle_limit:?}; preserving available segments");
+                    self.handle.abort();
+                    let _ = self.handle.await;
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+/// Start the session worker and report when the closed queue has drained.
 pub fn start_transcription_task<R: Runtime>(
     app: AppHandle<R>,
     transcription_receiver: tokio::sync::mpsc::UnboundedReceiver<AudioChunk>,
     transcripts: RecordingTranscriptCollector,
-) -> tokio::task::JoinHandle<bool> {
-    tokio::spawn(async move {
+) -> TranscriptionTask {
+    let (progress, completed_chunk) = tokio::sync::watch::channel(());
+    let handle = tokio::spawn(async move {
         info!("Starting transcription worker task");
 
         let transcription_engine = match super::engine::get_or_init_transcription_engine(&app).await {
@@ -215,6 +244,7 @@ pub fn start_transcription_task<R: Runtime>(
             };
             let app_clone = app.clone();
             let work_receiver_clone = work_receiver.clone();
+            let progress = progress.clone();
             let chunks_completed_clone = chunks_completed.clone();
             let chunks_queued_clone = chunks_queued.clone();
 
@@ -350,6 +380,7 @@ pub fn start_transcription_task<R: Runtime>(
                     stats.total_processing_duration += processing_started.elapsed();
                     stats.completed += 1;
                     let completed = chunks_completed_clone.fetch_add(1, Ordering::SeqCst) + 1;
+                    progress.send_replace(());
                     let progress_percentage = if queued > 0 {
                         (completed as f64 / queued as f64 * 100.0) as u32
                     } else {
@@ -433,7 +464,8 @@ pub fn start_transcription_task<R: Runtime>(
             final_queued, final_completed
         );
         complete && final_queued == final_completed
-    })
+    });
+    TranscriptionTask { handle, completed_chunk }
 }
 
 /// Transcribe audio chunk using the appropriate provider (Whisper, Parakeet, or trait-based)
@@ -550,6 +582,29 @@ fn format_recording_time(seconds: f64) -> String {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[tokio::test(start_paused = true)]
+        async fn stop_waits_for_a_queue_that_is_still_finishing_chunks() {
+            let (progress, completed_chunk) = tokio::sync::watch::channel(());
+            let handle = tokio::spawn(async move {
+                for _ in 0..3 {
+                    tokio::time::sleep(Duration::from_secs(8)).await;
+                    progress.send_replace(());
+                }
+                true
+            });
+            assert!(TranscriptionTask { handle, completed_chunk }.finish(Duration::from_secs(10)).await);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn stop_keeps_stalled_and_failed_transcription_incomplete() {
+            let (_progress, completed_chunk) = tokio::sync::watch::channel(());
+            let stalled = tokio::spawn(std::future::pending::<bool>());
+            assert!(!TranscriptionTask { handle: stalled, completed_chunk: completed_chunk.clone() }
+                .finish(Duration::from_secs(10)).await);
+            let failed = tokio::spawn(async { false });
+            assert!(!TranscriptionTask { handle: failed, completed_chunk }.finish(Duration::from_secs(10)).await);
+        }
 
         #[test]
         fn keeps_short_acknowledgements() {

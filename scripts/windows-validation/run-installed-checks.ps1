@@ -45,6 +45,54 @@ $profile = Join-Path $userHome 'AppData/Roaming/com.meetily.ko'
 $runtime = Join-Path $userHome 'AppData/Local/meetily-verification'
 New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 
+# On a hosted VM the interactive shell belongs to runneradmin. Explorer rejects
+# the standard user's tray registration there. Give only this disposable desktop
+# to the test account; the controller and evidence directory retain their owner.
+if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    $explorerPath = Join-Path $env:WINDIR 'explorer.exe'
+    $sessionId = (Get-Process -Id $PID).SessionId
+    $winlogon = 'HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon'
+    $restart = Get-ItemPropertyValue $winlogon AutoRestartShell -ErrorAction SilentlyContinue
+    $trayPreference = "Set-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer' -Name EnableAutoTray -Value 0"
+    Start-LimitedProcess (Get-Command pwsh).Source @('-NoProfile','-NonInteractive','-Command',$trayPreference)
+    try {
+        Set-ItemProperty $winlogon AutoRestartShell 0
+        foreach ($shell in @(Get-Process explorer | Where-Object SessionId -eq $sessionId)) {
+            if ($shell.Path -ne $explorerPath) { throw 'Unexpected interactive shell executable.' }
+            Stop-Process -Id $shell.Id -Force -ErrorAction Stop
+        }
+        $launch = [Diagnostics.ProcessStartInfo]::new((Get-Command pwsh).Source)
+        $launch.UseShellExecute = $false
+        $launch.CreateNoWindow = $true
+        foreach ($arg in '-NoProfile','-File',"$PSScriptRoot/start-with-test-user.ps1",'-Request',(Get-LimitedProcessRequest $explorerPath @())) {
+            $launch.ArgumentList.Add($arg)
+        }
+        $shellLauncher = [Diagnostics.Process]::Start($launch)
+        try {
+            Add-Type -Namespace MeetilyValidation -Name ShellOwner -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern IntPtr GetShellWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+'@
+            $owner = "$env:COMPUTERNAME\$env:MEETILY_TEST_USER"
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+                Start-Sleep -Milliseconds 500
+                [uint32]$desktopPid = 0
+                [void][MeetilyValidation.ShellOwner]::GetWindowThreadProcessId([MeetilyValidation.ShellOwner]::GetShellWindow(), [ref]$desktopPid)
+                $testShell = Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object {
+                    $_.SessionId -eq $sessionId -and $_.Path -eq $explorerPath -and $_.UserName -eq $owner -and $_.Id -eq $desktopPid
+                }
+            } until ($testShell -or (Get-Date) -gt $deadline)
+            if (!$testShell) { throw 'The test user did not acquire the interactive Explorer desktop.' }
+        } finally { $shellLauncher.Dispose() }
+    } finally {
+        if ($null -eq $restart) { Remove-ItemProperty $winlogon AutoRestartShell }
+        else { Set-ItemProperty $winlogon AutoRestartShell $restart }
+    }
+}
+
 $maxCer = 0.0
 if (![double]::TryParse($env:MEETILY_WHISPER_MAX_CER, [Globalization.NumberStyles]::Float,
         [Globalization.CultureInfo]::InvariantCulture, [ref]$maxCer) -or ![double]::IsFinite($maxCer) -or

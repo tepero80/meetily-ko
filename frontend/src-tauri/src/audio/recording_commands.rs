@@ -11,7 +11,6 @@ use std::sync::{
     Arc, Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime};
-use tokio::task::JoinHandle;
 
 use super::{
     recording_manager::RecordingStartError,
@@ -133,7 +132,7 @@ fn finalize_recording_start() {
 
 // Global recording manager and transcription task to keep them alive during recording
 static RECORDING_MANAGER: Mutex<Option<RecordingManager>> = Mutex::new(None);
-static TRANSCRIPTION_TASK: Mutex<Option<JoinHandle<bool>>> = Mutex::new(None);
+static TRANSCRIPTION_TASK: Mutex<Option<transcription::worker::TranscriptionTask>> = Mutex::new(None);
 
 #[derive(Clone)]
 pub(crate) struct FinalizedTranscript {
@@ -884,15 +883,15 @@ async fn stop_recording_for_session<R: Runtime>(
         }),
     );
 
-    // Wait for transcription task with enhanced progress monitoring (NO TIMEOUT - we must process all chunks)
+    // Stop waits for the closed queue. Only worker progress extends the idle deadline.
     let transcription_task = {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         global_task.take()
     };
 
     let mut transcription_complete = false;
-    if let Some(mut task_handle) = transcription_task {
-        info!("⏳ Waiting for ALL transcription chunks to be processed (no timeout - preserving every chunk)");
+    if let Some(task) = transcription_task {
+        info!("Waiting for queued transcription chunks to finish");
 
         // Enhanced progress monitoring during shutdown
         let progress_app = app.clone();
@@ -917,19 +916,7 @@ async fn stop_recording_for_session<R: Runtime>(
             }
         });
 
-        // Wait up to 10 minutes for transcription completion to prevent indefinite hangs
-        match tokio::time::timeout(
-            tokio::time::Duration::from_secs(600), // 10 minutes max
-            &mut task_handle
-        ).await {
-            Ok(Ok(complete)) => transcription_complete = complete,
-            Ok(Err(e)) => warn!("Transcription task failed during shutdown: {e}"),
-            Err(_) => {
-                warn!("Transcription timed out; preserving the available segments");
-                task_handle.abort();
-                let _ = task_handle.await;
-            }
-        }
+        transcription_complete = task.finish(std::time::Duration::from_secs(20 * 60)).await;
 
         // Stop progress monitoring
         progress_task.abort();
@@ -1229,7 +1216,9 @@ async fn stop_recording_for_session<R: Runtime>(
     // Update tray menu to reflect stopped state
     crate::tray::update_tray_menu(&app);
 
-    info!("Recording stopped; transcription_complete={}", capture_complete && transcription_complete);
+    if !capture_complete || !transcription_complete {
+        warn!("Saved incomplete recording: capture_complete={capture_complete} transcription_complete={transcription_complete}");
+    }
     Ok(StopOutcome::Stopped)
 }
 

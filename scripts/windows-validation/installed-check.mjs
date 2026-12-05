@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const directory = dirname(fileURLToPath(import.meta.url));
+// Large-v3-turbo takes about ten minutes per sample on a two-core Windows runner.
+const whisperTimeoutMs = 20 * 60_000;
 const manifest = JSON.parse(readFileSync(join(directory, 'fleurs-ko-dev.json')));
 const { MEETILY_TEST_APP: app, MEETILY_TEST_PROFILE: profile, MEETILY_TEST_INPUT: input,
   MEETILY_TEST_EVIDENCE: evidence, MEETILY_CODEX_PATH: codex, MEETILY_INSTALLER_SHA256: installerSha256,
@@ -302,7 +304,7 @@ async function verifyRecordingFinalization() {
   let beforeCommit;
   try {
     await click('녹음 종료');
-    await until('Recording Stop did not try to save.', () => desktop.evaluate('window.meetilyRecordingSavePending'));
+    await until('Recording Stop did not try to save.', () => desktop.evaluate('window.meetilyRecordingSavePending'), 2 * whisperTimeoutMs);
     assert.ok((await desktop.invoke('api_get_meetings')).every(row => original.has(row.id)));
     assert.equal(await desktop.evaluate('(' + readButtons + ').some(button => !button.disabled)'), false);
     beforeCommit = starts();
@@ -538,7 +540,7 @@ async function checkInstalledApp() {
       if (!meeting || await desktop.invoke('is_import_in_progress_command')) return null;
       const metadata = await desktop.invoke('api_get_meeting_metadata', { meetingId: meeting.id });
       return metadata.transcript_ready && meeting.id;
-    }, 300_000);
+    }, whisperTimeoutMs);
     assert.equal(starts(), 0);
   }
   const score = JSON.parse(python('fleurs_check.py', 'score-db', database,
@@ -568,7 +570,7 @@ async function checkInstalledApp() {
     language: 'ko', model: 'large-v3-turbo', provider: 'localWhisper',
   });
   await until('The native transcription did not commit.', async () =>
-    (await desktop.invoke('api_get_meeting_metadata', { meetingId: pending.meeting_id })).transcript_ready, 240_000);
+    (await desktop.invoke('api_get_meeting_metadata', { meetingId: pending.meeting_id })).transcript_ready, whisperTimeoutMs);
   await openMeeting(pending.meeting_id, '저장 대기 검증');
   await until('The saved meeting must have an enabled summary button.', () =>
     desktop.evaluate('(' + readButtons + ').some(button => !button.disabled)'));

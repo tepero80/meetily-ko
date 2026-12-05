@@ -24,6 +24,8 @@ The official installer hash identifies the installer downloaded for the compatib
 
 A local preparation run produced three synthetic meetings, 122 transcript rows and one AAC recording without starting the candidate. On the hosted Windows runner, a short command launched with the disposable account, while the nested encoded PowerShell command failed with Windows error 87. The controller now passes a short path to a per-launch request file. A separate run installed the pinned official release and confirmed that the account could read the launcher and inputs while Windows denied write access. [Hosted fixture check](https://github.com/tepero80/meetily-ko/actions/runs/47468177469)
 
+On the hosted Windows desktop, the controller could register a reference notification icon in its own Explorer session while the disposable account could not. With Explorer running as that account, Windows returned the icon bounds of the installed app even though the accessibility tree still omitted its name. The verifier checks the icon window owner, resolves its bounds through Explorer, and right-clicks it as the standard user. It accepts Korean labels only from a visible native menu owned by the installed executable. The evidence directory stays under the controller account. [Two-account observation](https://github.com/tepero80/meetily-ko/actions/runs/47479696254) · [Installed menu check](https://github.com/tepero80/meetily-ko/actions/runs/47480686474)
+
 ## Prevention
 
 When adding a helper to a Windows release check, review its execution identity, the permissions of its installed directory, and when the expected output becomes read-only. Keep those checks alongside the installer digest verification.

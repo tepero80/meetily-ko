@@ -18,7 +18,7 @@ corepack pnpm@9.15.9 install --frozen-lockfile
 corepack pnpm@9.15.9 exec tauri info
 ```
 
-The installed check captures the Korean NSIS welcome screen and opens the installed app twice. It exercises first run, the missing-device permission guidance, model setup, recording and the resulting meeting, import, transcript search, minutes, Markdown clipboard export, preferences, the native tray menu and error states with synthetic data. The permission-guidance case substitutes an empty audio-device inventory in WebView2 without changing Windows permissions or capturing audio. The tray and installer captures need an interactive Windows desktop. A missing capture or untranslated text in a rendered alert, toast or status leaves the installed UI check failed.
+The installed check captures the Korean NSIS welcome screen and opens the installed app twice. It exercises first run, the missing-device permission guidance, model setup, recording and the resulting meeting, import, transcript search, minutes, Markdown clipboard export, preferences, the native tray menu and error states with synthetic data. The permission-guidance case substitutes an empty audio-device inventory in WebView2 without changing Windows permissions or capturing audio. The tray and installer captures need an interactive Windows desktop. On a disposable GitHub-hosted VM the verifier starts Explorer as the test account so the installed app can register its notification icon. The controller verifies the executable that owns the opened menu. A missing capture or untranslated text in a rendered alert, toast or status leaves the installed UI check failed.
 
 ## Previous profile
 
