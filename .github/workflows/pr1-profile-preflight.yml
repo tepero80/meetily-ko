@@ -46,13 +46,32 @@ jobs:
         run: |
           Copy-Item diagnostics/pr1-test-launcher.ps1 scripts/windows-validation/start-with-test-user.ps1 -Force
           Copy-Item diagnostics/pr1-installed-controller.ps1 scripts/windows-validation/run-installed-checks.ps1 -Force
+          $controller = (Resolve-Path scripts/windows-validation/run-installed-checks.ps1).Path
+          $shellSetup = @'
+          if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Disposable hosted runner required' }
+          $session = (Get-Process -Id $PID).SessionId
+          $old = @(Get-Process explorer | Where-Object SessionId -eq $session)
+          foreach ($shell in $old) {
+              if ($shell.Path -ne (Join-Path $env:WINDIR 'explorer.exe')) { throw 'Unexpected shell path' }
+              Stop-Process -Id $shell.Id -Force
+          }
+          $explorer = Join-Path $env:WINDIR 'explorer.exe'
+          $request = Get-LimitedProcessRequest $explorer @()
+          $window = Start-Process pwsh -ArgumentList @('-NoProfile','-File',"$PSScriptRoot/start-with-test-user.ps1",'-Request',$request) -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 6
+          Get-Process explorer -IncludeUserName | Select-Object Id,SessionId,UserName | Format-Table
+          '@
+          $controllerSource = [IO.File]::ReadAllText($controller)
+          [IO.File]::WriteAllText($controller,$controllerSource.Replace('$maxCer = 0.0',$shellSetup+[Environment]::NewLine+'$maxCer = 0.0'))
           $check = (Resolve-Path scripts/windows-validation/installed-check.mjs).Path
           $listen = @'
             await desktop.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:event|listen',{event:'import-error', target:{kind:'Any'},handler:window.__TAURI_INTERNALS__.transformCallback(e=>window.importDiagnostic=e.payload)})`);
+            await desktop.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:event|listen',{event:'import-progress', target:{kind:'Any'},handler:window.__TAURI_INTERNALS__.transformCallback(e=>window.importStage=e.payload)})`);
           '@
           $js = [IO.File]::ReadAllText($check).Replace('  const meetingIds = {};',$listen+[Environment]::NewLine+'  const meetingIds = {};')
           $js = $js.Replace('text: document.body.innerText})','text: document.body.innerText, importDiagnostic: window.importDiagnostic, meetings: (await window.__TAURI_INTERNALS__.invoke("api_get_meetings")).map(m => m.title), importing: await window.__TAURI_INTERNALS__.invoke("is_import_in_progress_command")})')
           $js = $js.Replace("desktop.evaluate('({url: location.href", "desktop.evaluate('(async()=>({url: location.href").Replace('invoke("is_import_in_progress_command")})','invoke("is_import_in_progress_command")}))()')
+          $js = $js.Replace('importDiagnostic: window.importDiagnostic,','importStage: window.importStage, importDiagnostic: window.importDiagnostic,')
           $js = $js.Replace('}, 300_000);','}, 90_000);')
           [IO.File]::WriteAllText($check,$js)
           $observer = (Resolve-Path ./scripts/windows-validation/observe-native-ui.ps1).Path
