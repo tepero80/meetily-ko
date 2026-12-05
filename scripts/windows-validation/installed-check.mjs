@@ -104,7 +104,11 @@ class Desktop {
         await this.evaluate('(' + observeMessages + ')()');
       }
     } catch (error) {
-      await this.stop();
+      try {
+        await this.stop();
+      } catch (shutdownError) {
+        throw new AggregateError([error, shutdownError], 'Installed app startup and cleanup both failed.', { cause: error });
+      }
       throw error;
     }
   }
@@ -178,22 +182,25 @@ class Desktop {
   async stop() {
     const child = this.child;
     this.child = null;
-    if (child?.exitCode === null) {
-      const closed = new Promise(done => child.once('exit', done));
-      await this.collectRuntimeMessages().catch(error => {
-        screenFailures['runtime-observation'] = error.message;
-      });
-      // Ask the native process plugin to exit; the socket may close before its acknowledgment.
-      const exit = this.socket?.readyState === WebSocket.OPEN
-        ? this.evaluate('void window.__TAURI_INTERNALS__.invoke("plugin:process|exit", {code:0})').catch(() => {})
-        : Promise.resolve();
-      await Promise.race([exit, delay(1500)]);
-      await Promise.race([closed, delay(2000)]);
-      if (child.exitCode === null) child.kill();
-      await Promise.race([closed, delay(5000)]);
+    try {
+      if (!child) return;
+      if (child.exitCode === null) {
+        await this.collectRuntimeMessages().catch(error => {
+          screenFailures['runtime-observation'] = error.message;
+        });
+        if (this.socket?.readyState === WebSocket.OPEN) {
+          await this.evaluate('void window.__TAURI_INTERNALS__.invoke("plugin:process|exit", {code:0})').catch(() => {});
+        }
+        // start-with-test-user waits for the installed EXE and propagates its exit code.
+        await until('The installed app did not exit before relaunch.',
+          () => child.exitCode !== null || child.signalCode !== null, 45_000);
+      }
+      assert.equal(child.exitCode, 0, 'The installed app did not exit normally.');
+    } finally {
+      child?.unref();
+      this.socket?.close();
+      this.socket = null;
     }
-    this.socket?.close();
-    this.socket = null;
   }
 }
 

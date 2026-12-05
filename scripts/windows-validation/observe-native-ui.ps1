@@ -41,6 +41,27 @@ public static extern uint GetWindowThreadProcessId(IntPtr window, out uint proce
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+private struct GuiThreadInfo {
+    public uint size, flags;
+    public IntPtr active, focus, capture, menuOwner, moveSize, caret;
+    public IconRect caretBounds;
+}
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool IsWindowVisible(IntPtr window);
+public static bool DismissMenu(IntPtr popup, uint expectedProcess) {
+    uint process;
+    uint thread = GetWindowThreadProcessId(popup, out process);
+    if (thread == 0 || process != expectedProcess) return false;
+    var gui = new GuiThreadInfo();
+    gui.size = (uint)System.Runtime.InteropServices.Marshal.SizeOf(gui);
+    if (!GetGUIThreadInfo(thread, ref gui) || gui.menuOwner == IntPtr.Zero) return false;
+    if (GetWindowThreadProcessId(gui.menuOwner, out process) != thread || process != expectedProcess) return false;
+    // WM_CANCELMODE goes to the window tracking the menu, not the transient popup.
+    return PostMessage(gui.menuOwner, 0x001F, IntPtr.Zero, IntPtr.Zero);
+}
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
 private struct Point {
     public int X;
     public int Y;
@@ -269,7 +290,12 @@ try {
     ConvertTo-Json -InputObject $labels -Compress
 } finally {
     if ($popup) {
-        [void]$native::PostMessage([IntPtr]$popup.Current.NativeWindowHandle, 0x001F, [IntPtr]::Zero, [IntPtr]::Zero)
+        if ($native::IsWindowVisible($handle)) {
+            if (!$native::DismissMenu($handle, $popup.Current.ProcessId)) {
+                throw 'Could not dismiss the installed application tray menu.'
+            }
+            [void](Wait-ForUi { !$native::IsWindowVisible($handle) } 'The installed tray menu remained open.')
+        }
     }
     [Windows.Forms.Cursor]::Position = $originalCursor
 }
