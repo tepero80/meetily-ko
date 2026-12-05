@@ -8,18 +8,18 @@ permissions:
 jobs:
   installed:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7a700c5c376a0367fa94a7f99e7e098c06cc99d0
+          ref: 5296e32c5795d2982fc44146465968d823c71315
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           path: diagnostics
           sparse-checkout: |
-            pr1-test-launcher.ps1
-            pr1-installed-controller.ps1
+            pr1-verify-diagnostic.ps1
+
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -31,84 +31,20 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 47466611970
-          name: installer-47466611970-1
+          run-id: 47475249465
+          name: installer-47475249465-1
           path: installer
       - uses: AlekseyMartynov/action-vbcable-win@6ec0facd8780f0f463d7dc2fcfd630e06eb1fc0b
-      - name: Diagnose updated controller against the pinned earlier binary
+      - name: Verify current installer with measured CPU allowance
         shell: pwsh
         env:
-          MEETILY_CANDIDATE_SHA: 7a700c5c376a0367fa94a7f99e7e098c06cc99d0
-          MEETILY_EXPECTED_INSTALLER_SHA256: 5ae44033d2e47636853de66dfc41448288fd0a92bbb481d6c6b4d2c8082a4419
+          MEETILY_CANDIDATE_SHA: 5296e32c5795d2982fc44146465968d823c71315
+          MEETILY_EXPECTED_INSTALLER_SHA256: be19803b8b13ac62eea3b60c3e0b4d70bb3810fb9d8c301f6094d6bdf8d43c09
           MEETILY_TEST_RECORDING_MIC: CABLE Output (VB-Audio Virtual Cable)
           MEETILY_TEST_RECORDING_SYSTEM: Speakers (VB-Audio Virtual Cable)
           MEETILY_WHISPER_MAX_CER: '0'
         run: |
-          Copy-Item diagnostics/pr1-test-launcher.ps1 scripts/windows-validation/start-with-test-user.ps1 -Force
-          Copy-Item diagnostics/pr1-installed-controller.ps1 scripts/windows-validation/run-installed-checks.ps1 -Force
-          $controller = (Resolve-Path scripts/windows-validation/run-installed-checks.ps1).Path
-          $shellSetup = @'
-          if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Disposable hosted runner required' }
-          $session = (Get-Process -Id $PID).SessionId
-          Set-ItemProperty 'HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon' -Name AutoRestartShell -Value 0
-          Set-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer' -Name EnableAutoTray -Value 0
-          $trayPref = "Set-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer' -Name EnableAutoTray -Value 0"
-          Start-LimitedProcess (Get-Command powershell.exe).Source @('-NoProfile','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($trayPref)))
-          $old = @(Get-Process explorer | Where-Object SessionId -eq $session)
-          foreach ($shell in $old) {
-              if ($shell.Path -ne (Join-Path $env:WINDIR 'explorer.exe')) { throw 'Unexpected shell path' }
-              Stop-Process -Id $shell.Id -Force
-          }
-          $explorer = Join-Path $env:WINDIR 'explorer.exe'
-          $request = Get-LimitedProcessRequest $explorer @()
-          $window = Start-Process pwsh -ArgumentList @('-NoProfile','-File',"$PSScriptRoot/start-with-test-user.ps1",'-Request',$request) -PassThru -WindowStyle Hidden
-          Start-Sleep -Seconds 6
-          Get-Process explorer -IncludeUserName | Select-Object Id,SessionId,UserName | Format-Table
-          '@
-          $controllerSource = [IO.File]::ReadAllText($controller)
-          [IO.File]::WriteAllText($controller,$controllerSource.Replace('$maxCer = 0.0',$shellSetup+[Environment]::NewLine+'$maxCer = 0.0'))
-          $check = (Resolve-Path scripts/windows-validation/installed-check.mjs).Path
-          $listen = @'
-            await desktop.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:event|listen',{event:'import-error', target:{kind:'Any'},handler:window.__TAURI_INTERNALS__.transformCallback(e=>window.importDiagnostic=e.payload)})`);
-            await desktop.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:event|listen',{event:'import-progress', target:{kind:'Any'},handler:window.__TAURI_INTERNALS__.transformCallback(e=>window.importStage=e.payload)})`);
-          '@
-          $js = [IO.File]::ReadAllText($check).Replace('  const meetingIds = {};',$listen+[Environment]::NewLine+'  const meetingIds = {};')
-          $js = $js.Replace('text: document.body.innerText})','text: document.body.innerText, importDiagnostic: window.importDiagnostic, meetings: (await window.__TAURI_INTERNALS__.invoke("api_get_meetings")).map(m => m.title), importing: await window.__TAURI_INTERNALS__.invoke("is_import_in_progress_command")})')
-          $js = $js.Replace("desktop.evaluate('({url: location.href", "desktop.evaluate('(async()=>({url: location.href").Replace('invoke("is_import_in_progress_command")})','invoke("is_import_in_progress_command")}))()')
-          $js = $js.Replace('importDiagnostic: window.importDiagnostic,','importStage: window.importStage, importDiagnostic: window.importDiagnostic,')
-          $js = $js.Replace('}, 300_000);','}, 720_000);')
-          [IO.File]::WriteAllText($check,$js)
-          $observer = (Resolve-Path ./scripts/windows-validation/observe-native-ui.ps1).Path
-          $probe = @'
-          foreach ($w in $desktop.FindAll($tree::Children,$all)) {
-              if ($w.Current.ClassName -match 'Tray|Overflow|Island') {
-                  [Console]::Error.WriteLine("Shell window " + $w.Current.ClassName)
-                  foreach ($e in $w.FindAll($tree::Descendants,$all)) {
-                      if ($e.Current.Name) { [Console]::Error.WriteLine("Shell item " + $e.Current.Name) }
-                  }
-              }
-          }
-          '@
-          $src = [IO.File]::ReadAllText($observer)
-          [IO.File]::WriteAllText($observer,$src.Replace("    `$icon = Find-ShellButton @('Meetily KO')",$probe + [Environment]::NewLine + "    `$icon = Find-ShellButton @('Meetily KO')"),[Text.UTF8Encoding]::new($true))
-          $cpuSample = Start-Job {
-            for ($i=0; $i -lt 40; $i++) {
-              Start-Sleep 20
-              Get-Process meetily -ErrorAction SilentlyContinue | ForEach-Object { "CPU t=$i pid=$($_.Id) cpu=$($_.CPU) rssMB=$([int]($_.WorkingSet64/1MB))" }
-            }
-          }
-          try { ./scripts/windows-validation/run-installed-checks.ps1 -Installer ./installer/meetily-setup.exe }
-          finally {
-            Stop-Job $cpuSample
-            Receive-Job $cpuSample
-            $profileRoot = Split-Path (Split-Path (Split-Path $env:MEETILY_TEST_PROFILE))
-            Write-Host "Examined test profile $profileRoot"
-            Get-ChildItem $profileRoot -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'meetily' -and $_.FullName -notmatch 'webview|Crashpad|edge|leveldb|Microsoft' } | ForEach-Object {
-              Write-Host $_.FullName
-              Get-Content -LiteralPath $_.FullName -Tail 150 | Where-Object { $_ -match 'import|error|model|whisper|WAV|fail|permission|ffmpeg|denied' } | Select-Object -Last 50 | ForEach-Object { Write-Host $_ }
-            }
-            Get-ChildItem $profileRoot -Recurse -File -Filter 'audio.wav' -ErrorAction SilentlyContinue | Select-Object -First 6 -ExpandProperty FullName | Write-Host
-          }
+          ./diagnostics/pr1-verify-diagnostic.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
