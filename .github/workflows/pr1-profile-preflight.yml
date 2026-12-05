@@ -11,7 +11,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7a700c5c376a0367fa94a7f99e7e098c06cc99d0
           persist-credentials: false
       - name: Install the pinned public legacy fixture as the test account
         shell: pwsh
@@ -43,7 +42,7 @@ jobs:
           function Start-Limited([string]$file, [string[]]$argv) {
             $json = @{file=$file; arguments=$argv; env=@{}} | ConvertTo-Json -Compress
             $request = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
-            pwsh -NoProfile -NonInteractive -File ./scripts/windows-validation/start-with-test-user.ps1 -Request $request
+            pwsh -NoProfile -NonInteractive -File ./pr1-test-launcher.ps1 -Request $request
           }
           Start-Limited "$env:WINDIR/System32/cmd.exe" @('/d','/c','exit 0')
           $userHome = (Get-CimInstance Win32_UserProfile -Filter "SID='$($user.SID.Value)'").LocalPath
