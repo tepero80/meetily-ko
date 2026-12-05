@@ -25,6 +25,8 @@ try {
     $overlay = Join-Path $env:RUNNER_TEMP 'unsigned-validation.json'
     '{"bundle":{"createUpdaterArtifacts":false,"windows":{"signCommand":null}}}' |
         Set-Content -LiteralPath $overlay -Encoding utf8
+    # Windows loads the verified ONNX Runtime DLLs bundled by build/onnxruntime.rs.
+    $env:ORT_SKIP_DOWNLOAD = '1'
     pnpm exec tauri build --bundles nsis --config $overlay
 } finally {
     Pop-Location
