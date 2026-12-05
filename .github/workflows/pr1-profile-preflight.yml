@@ -75,6 +75,13 @@ jobs:
           if ((Get-FileHash $exe).Hash -ne '555C55DBC7C6514C8E60C6A190EBE42107D7E2BC8BCE5EF2209BB472CA10561C') { throw 'Wrong legacy installer' }
           Start-Limited $exe @('/S', ('/D=' + $dir.Replace('/','\')))
           if (!(Test-Path (Join-Path $dir 'meetily.exe'))) {throw 'The official release was not installed under the standard user'}
+          Write-Host "Legacy system Vulkan loader present: $(Test-Path "$env:WINDIR/System32/vulkan-1.dll")"
+          $vulkan = Join-Path $inputRoot 'legacy-vulkan.zip'
+          curl.exe -fsSL -o $vulkan 'https://sdk.lunarg.com/sdk/download/1.4.309.0/windows/VulkanRT-1.4.309.0-Components.zip'
+          if ((Get-FileHash $vulkan).Hash -ne '7D969F4D7B44E387667D3148F61559497C22D50CBE3D50ADC9E5409AFBCE2DF1') {throw 'Wrong Vulkan archive'}
+          $dll = 'VulkanRT-1.4.309.0-Components/x64/vulkan-1.dll'
+          tar -xf $vulkan -C $inputRoot $dll
+          Copy-Item (Join-Path $inputRoot $dll) (Join-Path $dir 'vulkan-1.dll')
           $fx = Get-Content ./scripts/windows-validation/fleurs-ko-dev.json -Raw | ConvertFrom-Json
           $archive = Join-Path $inputRoot 'korean-dev.tar.gz'
           curl.exe --fail --location --retry 2 --output $archive $fx.archive
