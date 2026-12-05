@@ -18,7 +18,8 @@ jobs:
         with:
           path: diagnostics
           sparse-checkout: |
-            pr1-tray-report.ps1
+            pr1-controller-preview.ps1
+            pr1-observer-preview.ps1
             pr1-tray-quick.ps1
 
           sparse-checkout-cone-mode: false
