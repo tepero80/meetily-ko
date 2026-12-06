@@ -7,7 +7,7 @@ Run the app checks in a disposable Windows x64 user profile with Python 3.11 or 
 GitHub Actions의 **Validation Check**에서 main을 선택하고 PR 번호를 입력한다. CLI에서는 아래 명령의 42를 열린 PR 번호로 바꾼다.
 
 ```sh
-gh workflow run pr-main-check.yml --ref main -f pr_number=42
+gh workflow run pr-main-check.yml --repo tepero80/meetily-ko --ref main -f pr_number=42
 ```
 
 실행 요약에서 main·PR head·병합 후보 SHA, 설치본 SHA-256, 네 검사 결과를 확인한다. 같은 실행의 Artifacts에 설치본과 화면·JSON 증거가 14일간 보관된다. 앱의 네트워크를 차단한 한국어 전사는 공개 표본 115자에서 CER 0%를 요구한다. PR이나 main이 변경되면 새로 실행한다. 오류를 재검사할 때도 전체 실행을 시작해 설치본과 증거의 시도를 일치시킨다.
