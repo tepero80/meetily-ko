@@ -4,6 +4,24 @@ Run the app checks in a disposable Windows x64 user profile with Python 3.11 or 
 
 ## 일반 PR 검증
 
+먼저 `tepero80/meetily-ko`의 현재 `main`(base)과 PR 병합 후보를 비교한다. 변경된 모든 경로와 파일 모드, PR이 사용자에게 약속하는 동작을 보고 검사를 선택한다.
+
+| 무엇이 바뀌었나 | 무엇을 확인하나 |
+|---|---|
+| 일반 파일인 [README](../../README.md)와 [Windows 사용자 시험 안내](../../docs/windows-user-trial.md) 중 하나 또는 둘만 추가하거나 본문을 수정했다. | 아래 문서 검증으로 변경된 주장을 확인한다. 패키징 설정이나 문서를 읽는 코드가 달라졌다면 [빌드 스크립트](build-candidate.ps1), [Next 설정](../../frontend/next.config.js), [Tauri 설정](../../frontend/src-tauri/tauri.conf.json)과 [Windows 리소스](../../frontend/src-tauri/tauri.windows.conf.json)를 따라 두 파일의 포함 여부를 다시 확인한다. |
+| 파일을 이동·삭제했거나 모드를 바꿨다. 심볼릭 링크 또는 다른 경로가 섞였다. | 위 두 파일용 기준을 벗어나므로 전체 변경을 개별 검토한다. 운영 안내의 명령은 [PR #5](https://github.com/tepero80/meetily-ko/pull/5)처럼 실제 대상과 입력을 조회해 확인할 수 있다. |
+| 앱, 모델, 설치 리소스, 빌드 또는 검사 코드가 바뀌었다. 문서가 설치본에 포함되는지 판별하기 어렵다. | 아래 Windows 설치본 검증을 수행한다. |
+
+### 문서와 근거를 검증할 때
+
+- 변경된 상대 링크는 후보 트리에서 열고, 명령은 대상 저장소·브랜치·입력을 확인한다. 설치본을 안내한다면 원본 Actions 실행과 시도 번호, 다운로드 가능 여부와 만료 시각을 확인한다. ZIP 안의 EXE 해시를 같은 실행의 증거와 대조한다. 링크나 해시가 잘못됐으면 바로잡고 재확인한다. 배포할 후보가 필요한데 유효한 설치본이 없으면 새로 빌드해 검증한다.
+- 이전 Windows 결과를 인용할 때는 그 증거의 병합 후보와 실제 병합의 두 부모·파일 트리를 대조하고 이후 제품 입력의 변경을 확인한다. 수동 실행의 `head_sha`는 워크플로를 실행한 커밋일 수 있다. 성공과 해시는 시험한 설치본에 귀속한다. 실제 로그인으로 설치 앱에서 생성·재열람했다는 주장에는 그 설치본의 사용자 인수 기록이 필요하다. 테스트용 Codex, 앱 밖의 CLI 또는 DB 검사만 했다면 확인한 단계까지만 적는다.
+- 예를 들어 [PR #4](https://github.com/tepero80/meetily-ko/pull/4/files)의 문서 두 개는 당시의 [PR #2 설치본 검사](https://github.com/tepero80/meetily-ko/actions/runs/47500540022)와 [PR #3의 중간 변경](https://github.com/tepero80/meetily-ko/pull/3/files)을 대조해 검토할 수 있다. 같은 PR에 Windows 번들 설정 수정이 들어가면 전체 설치본 검사로 전환한다.
+
+PR 본문의 **Verification**에 대상 저장소와 base·head SHA, 선택한 검사와 이유, 확인한 파일·주장·결과, 인용한 원본 실행을 남긴다. 검사 시작부터 결과까지의 경과 시간과 리뷰에서 다시 요청받은 검사도 기록한다. [PR #4의 전체 검사](https://github.com/tepero80/meetily-ko/actions/runs/47598834285)는 73분 57초 걸렸다. 비교할 때 CI 실행 시간과 사람이 직접 검토한 시간을 구분한다. 병합 직전 base나 head가 바뀌면 새 후보로 다시 판정하고 검토한 head를 지정해 병합한다.
+
+### Windows 설치본을 검증할 때
+
 GitHub Actions의 **Validation Check**에서 main을 선택하고 PR 번호를 입력한다. CLI에서는 아래 명령의 42를 열린 PR 번호로 바꾼다.
 
 ```sh
@@ -13,6 +31,8 @@ gh workflow run pr-main-check.yml --repo tepero80/meetily-ko --ref main -f pr_nu
 실행 요약에서 main·PR head·병합 후보 SHA, 설치본 SHA-256, 네 검사 결과를 확인한다. 같은 실행의 Artifacts에 설치본과 화면·JSON 증거가 14일간 보관된다. 앱의 네트워크를 차단한 한국어 전사는 공개 표본 115자에서 CER 0%를 요구한다. PR이나 main이 변경되면 새로 실행한다. 오류를 재검사할 때도 전체 실행을 시작해 설치본과 증거의 시도를 일치시킨다.
 
 이 경로는 읽기 전용이다. 공식 릴리스 확인·승격은 별도 워크플로에서 수행한다. 이 워크플로 자체를 변경한 경우 관리자가 검토한 같은 저장소의 PR head를 명시적으로 선택해 병합 전에 시험할 수 있다. 이때 설치본 검증 스크립트와 기준 데이터는 여전히 PR의 main 기준 커밋에서 읽는다.
+
+검사 코드나 기준 데이터가 바뀌면 변경한 검사도 해당 환경에서 직접 실행하고 PR에 검토한 head와 결과를 남긴다. 설치본 검증 실행에서는 어떤 버전의 검사기가 쓰였는지 구분해 기록한다.
 
 일반 PR의 병합을 승인받으면 대상 저장소·PR 번호·대상 브랜치를 확인한다. 병합 직전에 main과 PR head를 검증 결과와 대조하고, 검증한 head를 지정해 GitHub 일반 병합을 실행한다. 병합 뒤에는 두 부모 커밋과 파일 트리가 검증 후보와 일치하는지 확인한다.
 
