@@ -88,7 +88,7 @@ export function DownloadProgressStep() {
       )}
       {error && <p role="alert">모델을 다운로드하지 못했습니다. 인터넷 연결과 디스크 공간을 확인한 뒤 다시 시도하세요.</p>}
       {ready && <p role="status">전사 모델 준비가 완료되었습니다.</p>}
-      <p>회의록을 작성하려면 동일한 Windows 계정에서 Codex CLI에 로그인하세요.</p>
+      <p>회의록을 작성하려면 Meetily KO를 실행하는 사용자 계정에서 Codex CLI에 로그인하세요.</p>
       {!ready && (
         <Button onClick={download} disabled={progress !== null}>
           {progress !== null ? '다운로드 중…' : error ? '다시 다운로드' : '모델 다운로드'}

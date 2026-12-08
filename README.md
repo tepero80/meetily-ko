@@ -1,4 +1,4 @@
-**Meetily KO · Windows 한국어 회의록** — 이 포크의 [시험 설치본, 첫 회의록 확인 및 복구 절차](docs/windows-user-trial.md)를 참고하세요. 아래의 배포 배지와 다운로드 링크는 원본 Meetily 프로젝트로 연결됩니다.
+**Meetily KO · 한국어 회의록** — 이 포크의 [Windows 시험 설치본과 복구 절차](docs/windows-user-trial.md), [Apple Silicon Mac 시험판 설치와 사용 방법](docs/macos-user-trial.md)을 참고하세요. 아래의 배포 배지와 다운로드 링크는 원본 Meetily 프로젝트로 연결됩니다.
 
 <div align="center" style="border-bottom: none">
     <h1>
