@@ -12,10 +12,10 @@ on:
           - release
         default: release
       sign-build:
-        description: 'Sign the build'
+        description: 'Use an Apple Developer ID certificate and notarize'
         required: true
         type: boolean
-        default: true
+        default: false
       upload-artifacts:
         description: 'Upload build artifacts'
         required: true
@@ -34,15 +34,19 @@ env:
 jobs:
   build-macos:
     name: Build macOS (Apple Silicon)
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 120
     permissions:
-      contents: write
+      contents: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify native Apple Silicon runner
+        run: test "$(uname -m)" = arm64
 
       - name: Get version from tauri.conf.json
         id: get-version
@@ -100,12 +104,13 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          key: macos-latest-aarch64-apple-darwin
+          key: macos-15-aarch64-apple-darwin
 
       - name: Install frontend dependencies
         run: |
           cd frontend
           pnpm install --frozen-lockfile
+          node scripts/check-korean-ui.cjs
 
       - name: Import Apple Developer Certificate
         if: ${{ github.event.inputs.sign-build == 'true' }}
@@ -140,7 +145,7 @@ jobs:
         run: |
           echo "Building llama-helper sidecar with Metal support..."
           # llama.cpp's bundled cpp-httplib does not compile against OpenSSL 4 (const X509_NAME); the helper never uses HTTPS, so build it without OpenSSL.
-          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE cargo build --release -p llama-helper --features metal
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE cargo build --locked --release -p llama-helper --features metal
 
           # Copy binary to binaries directory
           mkdir -p frontend/src-tauri/binaries
@@ -181,28 +186,34 @@ jobs:
           projectPath: frontend
           args: --target aarch64-apple-darwin ${{ steps.build-profile.outputs.args }}
 
-      - name: Build Tauri app (unsigned)
-        if: ${{ github.event.inputs.sign-build != 'true' }}
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Tauri updater signing (ALWAYS enabled for .sig files)
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # License validation RSA public key (embedded at build time)
-          MEETILY_RSA_PUBLIC_KEY: ${{ secrets.MEETILY_RSA_PUBLIC_KEY }}
-          MEETILY_DOODLE_URL: ${{ vars.MEETILY_DOODLE_URL }}
-          # Supabase configuration (for online license verification)
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        with:
-          projectPath: frontend
-          args: --target aarch64-apple-darwin ${{ steps.build-profile.outputs.args }}
+      - name: Build ad hoc signed test DMG
+        if: ${{ !inputs.sign-build }}
+        working-directory: frontend
+        run: pnpm exec tauri build --target aarch64-apple-darwin --bundles dmg ${{ steps.build-profile.outputs.args }} -- --locked
 
-      - name: Verify build artifacts
+      - name: Test Finder Codex discovery
         run: |
-          echo "Build artifacts:"
-          find target/aarch64-apple-darwin/${{ steps.build-profile.outputs.profile }}/bundle -type f
+          rustc --edition 2021 --test frontend/src-tauri/src/summary/macos_codex.rs -o "$RUNNER_TEMP/test-macos-codex"
+          "$RUNNER_TEMP/test-macos-codex"
+
+      - name: Launch and reopen the app from the DMG
+        working-directory: target/aarch64-apple-darwin/${{ steps.build-profile.outputs.profile }}/bundle/dmg
+        run: |
+          shopt -s nullglob
+          images=(*.dmg)
+          test "${#images[@]}" -eq 1
+          bash "$GITHUB_WORKSPACE/scripts/macos-validation/installed.sh" "$PWD/${images[0]}"
+          shasum -a 256 "${images[0]}" > SHA256SUMS
+          echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Python for the Korean speech check
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Transcribe public Korean audio with the native Whisper engine
+        run: python3 scripts/macos-validation/speech.py --profile ${{ steps.build-profile.outputs.profile }}
 
       - name: Verify code signing (App Bundle)
         if: ${{ github.event.inputs.sign-build == 'true' }}
@@ -249,10 +260,11 @@ jobs:
           name: meetily-macos-aarch64-${{ steps.build-profile.outputs.profile }}-${{ steps.get-version.outputs.version }}
           path: |
             target/aarch64-apple-darwin/${{ steps.build-profile.outputs.profile }}/bundle/dmg/*.dmg
-            target/aarch64-apple-darwin/${{ steps.build-profile.outputs.profile }}/bundle/macos/*.app
             target/aarch64-apple-darwin/${{ steps.build-profile.outputs.profile }}/bundle/macos/*.app.tar.gz
             target/aarch64-apple-darwin/${{ steps.build-profile.outputs.profile }}/bundle/macos/*.app.tar.gz.sig
-          retention-days: 30
+            target/aarch64-apple-darwin/${{ steps.build-profile.outputs.profile }}/bundle/dmg/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Generate build summary
         run: |
@@ -263,7 +275,7 @@ jobs:
           echo "| **Version** | ${{ steps.get-version.outputs.version }} |" >> $GITHUB_STEP_SUMMARY
           echo "| **Build Profile** | ${{ steps.build-profile.outputs.profile }} |" >> $GITHUB_STEP_SUMMARY
           echo "| **Target** | aarch64-apple-darwin (Apple Silicon) |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Signed** | ${{ github.event.inputs.sign-build == 'true' && '✅ Yes' || '❌ No' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Signing identity** | ${{ github.event.inputs.sign-build == 'true' && 'Developer ID' || 'ad hoc' }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### 📦 Build Artifacts" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

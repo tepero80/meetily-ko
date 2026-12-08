@@ -3,6 +3,7 @@ use crate::summary::processor::{clean_llm_markdown_detailed, contains_reasoning_
 use crate::summary::service::SummaryService;
 use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
+#[cfg(not(target_os = "macos"))]
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -32,6 +33,11 @@ pub(super) fn meeting_prompt(
     Ok(prompt)
 }
 
+#[cfg(target_os = "macos")]
+#[path = "macos_codex.rs"]
+mod macos_codex;
+
+#[cfg(not(target_os = "macos"))]
 fn executable() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("MEETILY_CODEX_PATH") {
         let path = PathBuf::from(path);
@@ -70,7 +76,14 @@ async fn generate(prompt: String, token: &CancellationToken) -> Result<String, S
     let work = tempfile::tempdir().map_err(|_| "요약 작업 폴더를 만들 수 없습니다.")?;
     let missing =
         "Codex CLI를 실행할 수 없습니다. 설치 후 PATH 또는 MEETILY_CODEX_PATH를 확인해 주세요.";
+    #[cfg(not(target_os = "macos"))]
     let mut command = Command::new(executable().ok_or(missing)?);
+    #[cfg(target_os = "macos")]
+    let mut command = Command::from(macos_codex::command(
+        std::env::var_os("MEETILY_CODEX_PATH").as_deref(),
+        std::env::var_os("PATH").as_deref(),
+        dirs::home_dir().as_deref(),
+    ).ok_or(missing)?);
     command
         .current_dir(work.path())
         .args([
